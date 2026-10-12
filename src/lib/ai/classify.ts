@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { milesBetween } from "@/lib/geo/places";
 import { generateJson } from "./llm";
 import { businessContext, today } from "./business-context";
 import type { RawPost } from "@/lib/sources";
@@ -40,7 +41,7 @@ Score the lead from 0 to 100 using this rubric, then sum:
 Non-legitimate posts should score 20 or below.
 
 Field guidance:
-- service_category: the closest match from the allowed list. Use "${GENERAL_SERVICE}" when they just want a makeup artist without saying what for, and "${OTHER_SERVICE}" for anything that doesn't fit.
+- service_category: the closest match from the allowed list. Use "${GENERAL_SERVICE}" when they just want this kind of service (e.g. a hair stylist or makeup artist) without saying what for, and "${OTHER_SERVICE}" for anything that doesn't fit.
 - location: the city/area as written in the post (or implied by a local group name), otherwise null.
 - location_tier: "priority" if in or right next to a priority area, "service_area" if elsewhere within the radius, "outside" if beyond it, "unknown" if not stated.
 - open_to_travel: true only if the post explicitly asks for or welcomes someone traveling to them (e.g. "anyone willing to travel to Richfield?"), otherwise false.
@@ -121,9 +122,27 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
   );
 
   let score = Math.round(Math.min(100, Math.max(0, analysis.lead_score)));
+
+  // Decide in/out of area from real distance when the place is known; the model misjudges
+  // distances (e.g. calls Richfield "outside" a 150-mile radius around American Fork).
+  let locationTier = analysis.location_tier;
+  let distanceNote = "";
+  const miles = milesBetween(analysis.location, settings.home_location);
+  if (miles !== null) {
+    const home = settings.home_location?.split(",")[0];
+    distanceNote = ` (About ${Math.round(miles)} miles from ${home}.)`;
+    if (miles > settings.service_radius_miles) {
+      locationTier = "outside";
+    } else if (locationTier === "outside" || locationTier === "unknown") {
+      // The model scored location as out of area (0-8 points); in-area is worth 10-16.
+      if (locationTier === "outside") score = Math.min(100, score + 8);
+      locationTier = "service_area";
+    }
+  }
+
   // Enforce rules models (especially small local ones) don't always follow.
   // Out-of-area posts only count when they explicitly ask for someone willing to travel.
-  const isLegitimate = analysis.is_legitimate && (analysis.location_tier !== "outside" || analysis.open_to_travel);
+  const isLegitimate = analysis.is_legitimate && (locationTier !== "outside" || analysis.open_to_travel);
   if (!isLegitimate) score = Math.min(score, 20);
   const isoDate = analysis.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(analysis.event_date_iso)
     ? analysis.event_date_iso
@@ -137,8 +156,10 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
     is_legitimate: isLegitimate,
     service_category: service,
     lead_score: score,
+    location_tier: locationTier,
     event_date_iso: isoDate,
     score_reason:
-      analysis.is_legitimate && !isLegitimate ? `Outside the service area. ${analysis.score_reason}` : analysis.score_reason,
+      (analysis.is_legitimate && !isLegitimate ? `Outside the service area. ${analysis.score_reason}` : analysis.score_reason) +
+      distanceNote,
   };
 }

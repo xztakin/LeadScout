@@ -1,7 +1,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 import type { BusinessSettings, Lead } from "@/lib/types";
-import { consoleNotifier, discordNotifier, telegramNotifier } from "./providers";
+import { consoleNotifier, discordNotifier, telegramNotifier, emailConfig, emailNotifier } from "./providers";
 import type { LeadNotification, Notifier } from "./types";
 
 /**
@@ -19,6 +19,7 @@ export function enabledNotifiers(): Notifier[] {
     : [
         process.env.DISCORD_WEBHOOK_URL && "discord",
         process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID && "telegram",
+        emailConfig() && "email",
       ].filter((id): id is string => Boolean(id));
 
   const notifiers: Notifier[] = [];
@@ -29,6 +30,8 @@ export function enabledNotifiers(): Notifier[] {
       notifiers.push(discordNotifier(process.env.DISCORD_WEBHOOK_URL));
     } else if (id === "telegram" && process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
       notifiers.push(telegramNotifier(process.env.TELEGRAM_BOT_TOKEN, process.env.TELEGRAM_CHAT_ID));
+    } else if (id === "email" && emailConfig()) {
+      notifiers.push(emailNotifier(emailConfig()!));
     } else {
       console.warn(`[notifications] Provider "${id}" is unknown or missing credentials; skipping.`);
     }

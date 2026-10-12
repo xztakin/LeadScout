@@ -2,7 +2,7 @@
 export const seedSettings = {
   business_name: "Kissed by Kenzie",
   website: "kissedbykenzie.com",
-  business_type: "Freelance makeup artist",
+  business_type: "Freelance hair and makeup artist",
   home_location: "American Fork, Utah",
   service_radius_miles: 45,
   priority_locations: [
@@ -28,15 +28,16 @@ export const seedSettings = {
     "Cosplay",
     "Film & video",
     "Performance & stage",
+    "Hair styling",
   ],
   business_description:
-    "Kenzie is a freelance makeup artist based in American Fork, Utah. She does bridal, photoshoot, special-event, Halloween/SFX, cosplay, film/video, and performance makeup around Utah County and the Salt Lake area.",
+    "Kenzie is a freelance hair and makeup artist based in American Fork, Utah. She does hair styling and makeup for bridal, photoshoot, special-event, Halloween/SFX, cosplay, film/video, and performance clients around Utah County and the Salt Lake area, and takes freelance hair-only and makeup-only jobs too.",
   response_style:
     "Friendly and casual, written by Kenzie herself in the first person (I, my). One or two short sentences. No hard sell.",
   min_lead_score: 40,
   notify_threshold: 70,
   lead_rules:
-    "Count as leads: people looking to hire a makeup artist for their own wedding, shoot, or event (or on behalf of someone), and freelance, contract, or one-off gig makeup work posted by film/video productions, photographers, theaters, brands, or event organizers. Staff or employee positions only count if they are on a film, TV, or video production. Salon, spa, retail, and cosmetics-counter jobs are not leads. Unpaid or trade-for-photos (TFP) work is low value.",
+    "Count as leads: people looking to hire a hair stylist, a makeup artist, or both for their own wedding, shoot, or event (or on behalf of someone), and freelance, contract, or one-off gig hair or makeup work posted by film/video productions, photographers, theaters, brands, or event organizers. Hair-only and makeup-only requests both count. Staff or employee positions only count if they are on a film, TV, or video production. Salon, spa, retail, and cosmetics-counter jobs (including salon chair rentals) are not leads. Unpaid or trade-for-photos (TFP) work is low value.",
   scan_keywords: [
     "makeup",
     "make up",
@@ -50,10 +51,16 @@ export const seedSettings = {
     "face painting",
     "bridal hair",
     "cosplay",
+    "hair",
+    "hairstylist",
+    "hair stylist",
+    "hairstyle",
+    "hairstyling",
+    "updo",
   ],
   rss_feeds: [],
   reddit_subreddits: ["weddingplanning", "Weddingsunder10k", "wedding", "Utah", "SaltLakeCity", "Provo", "utahcounty", "BYU", "UVU"],
-  job_search_terms: ["makeup artist", "hair and makeup", "special effects makeup"],
+  job_search_terms: ["makeup artist", "hair and makeup", "special effects makeup", "hair stylist"],
   job_search_location: "Utah",
   facebook_groups: [],
 };

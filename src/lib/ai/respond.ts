@@ -43,7 +43,7 @@ Rules:
 - Sound like a real person typing a quick comment, not a business or an ad. Understated beats enthusiastic: at most one exclamation mark, no gushing adjectives.
 - Briefly say who you are and name ${settings.business_name} once (e.g. "I'm <your first name> with ${settings.business_name}" or "I run ${settings.business_name}").${website ? ` Include ${website} once when it fits (usually yes), written exactly like that.` : ""}
 - Mention one specific detail from their post (the event, date, city, or what they need) when it fits naturally. Don't repeat their whole request back to them.
-- Only mention services listed in "About" that match their request. If they ask for more than you offer (e.g. hair and makeup when "About" only lists makeup), mention only what you do.
+- Only mention services listed in "About" that match their request. If they ask for more than you offer (e.g. a service "About" doesn't list), mention only what you do.
 - Don't mention your service radius, mileage, or distances.
 - Never invent facts: no made-up experiences ("I did a wedding there last month"), prices, availability, awards, or reviews.
 - Don't claim more than "About" says: no "I'm familiar with <city>", no "I can definitely handle that", no specialties or techniques it doesn't list. Saying which of your services match their request is enough.
@@ -60,7 +60,7 @@ Rules:
 
 Example of the tone only (for a different post; never copy its wording):
 Post: "Looking for a makeup artist for engagement photos next weekend in Provo. Any recommendations?"
-Reply: "Hi! I'm a makeup artist with ${settings.business_name} in American Fork and I do photoshoot and special-event makeup. You can see my work at ${website ?? "my website"}, feel free to message me!"
+Reply: "Hi! I'm a ${(settings.business_type || "freelancer").toLowerCase()} with ${settings.business_name}${settings.home_location ? ` in ${settings.home_location.split(",")[0]}` : ""} and I do photoshoots and special events. You can see my work at ${website ?? "my website"}, feel free to message me!"
 
 Reply with only the comment text.`;
 }

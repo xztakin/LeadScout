@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { formatNotification, type LeadNotification, type Notifier } from "./types";
 
 export const consoleNotifier: Notifier = {
@@ -69,6 +70,64 @@ export function telegramNotifier(botToken: string, chatId: string): Notifier {
         body: JSON.stringify({ chat_id: chatId, text: formatNotification(n), disable_web_page_preview: true }),
       });
       if (!res.ok) throw new Error(`Telegram sendMessage failed: ${res.status}`);
+    },
+  };
+}
+
+export interface EmailConfig {
+  to: string;
+  from: string;
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+}
+
+/**
+ * Email alerts go to NOTIFY_EMAIL_TO. Outgoing mail (SMTP) settings default to the mailbox used for
+ * reading emails (IMAP_EMAIL / IMAP_PASSWORD, with imap.<host> → smtp.<host>, port 465), so a
+ * Hostinger mailbox works with no extra setup. Override with SMTP_HOST / SMTP_PORT / SMTP_USER /
+ * SMTP_PASSWORD / NOTIFY_EMAIL_FROM. Returns null if anything required is missing.
+ */
+export function emailConfig(env: NodeJS.ProcessEnv = process.env): EmailConfig | null {
+  const to = env.NOTIFY_EMAIL_TO?.trim();
+  const host = env.SMTP_HOST?.trim() || env.IMAP_HOST?.trim().replace(/^imap\./i, "smtp.");
+  const user = env.SMTP_USER?.trim() || env.IMAP_EMAIL?.trim();
+  const pass = env.SMTP_PASSWORD || env.IMAP_PASSWORD;
+  if (!to || !host || !user || !pass) return null;
+  return { to, from: env.NOTIFY_EMAIL_FROM?.trim() || user, host, port: Number(env.SMTP_PORT || 465), user, pass };
+}
+
+const escapeHtml = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export function emailMessage(n: LeadNotification) {
+  const subject = truncate(`New lead (${n.score}): ${n.summary || "New lead"}`, 140);
+  const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1c1917;max-width:600px">
+  <p style="margin:0 0 4px"><strong>Lead score ${n.score}</strong> · from ${escapeHtml(n.source)}</p>
+  <p style="margin:0 0 16px">${escapeHtml(n.summary)}</p>
+  <p style="margin:0 0 4px;color:#57534e;font-size:13px">Post</p>
+  <blockquote style="margin:0 0 16px;padding:8px 12px;border-left:3px solid #d6d3d1;color:#44403c">${escapeHtml(n.postExcerpt).replace(/\n/g, "<br>")}</blockquote>
+  ${n.suggestedResponse ? `<p style="margin:0 0 4px;color:#57534e;font-size:13px">Suggested response</p>
+  <p style="margin:0 0 16px;padding:10px 12px;background:#fdf2f8;border-radius:6px">${escapeHtml(n.suggestedResponse)}</p>` : ""}
+  <p style="margin:0">${n.postUrl ? `<a href="${escapeHtml(n.postUrl)}">Open the post</a> · ` : ""}<a href="${escapeHtml(n.dashboardUrl)}">Open LeadScout</a></p>
+</div>`;
+  return { subject, text: formatNotification(n), html };
+}
+
+/** Sends lead alerts by email over SMTP (see emailConfig). */
+export function emailNotifier(config: EmailConfig): Notifier {
+  const transport = nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.port === 465, // 465 = TLS from the start; 587 upgrades with STARTTLS
+    auth: { user: config.user, pass: config.pass },
+  });
+  return {
+    id: "email",
+    async send(n) {
+      const message = emailMessage(n);
+      await transport.sendMail({ from: `LeadScout <${config.from}>`, to: config.to, ...message });
     },
   };
 }

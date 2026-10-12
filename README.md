@@ -206,6 +206,10 @@ Alerts go out as soon as each lead is found, not at the end of a scan: the Faceb
 
 Leads arrive as an embed: the title links to the post, and the suggested reply is in a code block so it's easy to copy from your phone. Mentions in post text (like `@everyone`) never ping your server. Rate limits are retried once.
 
+### Email
+
+Set `NOTIFY_EMAIL_TO` (e.g. `contact@kissedbykenzie.com`). Alerts are sent over SMTP using the mailbox already configured for reading emails (`IMAP_EMAIL` / `IMAP_PASSWORD`, with `imap.<host>` turned into `smtp.<host>`, port 465), so a Hostinger mailbox needs nothing else. To send through a different account, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and optionally `NOTIFY_EMAIL_FROM`. Each email has the score and summary in the subject, the post, the suggested reply, and links to the post and dashboard.
+
 ### Other providers
 
 - `telegram`: set `TELEGRAM_BOT_TOKEN` (from @BotFather) and `TELEGRAM_CHAT_ID`
