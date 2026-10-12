@@ -1,0 +1,90 @@
+import "server-only";
+import { env } from "@/lib/env";
+import type { BusinessSettings, Lead } from "@/lib/types";
+import { consoleNotifier, discordNotifier, telegramNotifier } from "./providers";
+import type { LeadNotification, Notifier } from "./types";
+
+/**
+ * Notifiers enabled by NOTIFY_PROVIDERS (comma-separated, e.g. "console,discord").
+ * If it's unset, every provider whose credentials are present is enabled.
+ * Providers missing their credentials are skipped with a warning.
+ */
+export function enabledNotifiers(): Notifier[] {
+  const configured = process.env.NOTIFY_PROVIDERS?.trim();
+  const ids = configured
+    ? configured
+        .split(",")
+        .map((id) => id.trim().toLowerCase())
+        .filter(Boolean)
+    : [
+        process.env.DISCORD_WEBHOOK_URL && "discord",
+        process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID && "telegram",
+      ].filter((id): id is string => Boolean(id));
+
+  const notifiers: Notifier[] = [];
+  for (const id of ids) {
+    if (id === "console") {
+      notifiers.push(consoleNotifier);
+    } else if (id === "discord" && process.env.DISCORD_WEBHOOK_URL) {
+      notifiers.push(discordNotifier(process.env.DISCORD_WEBHOOK_URL));
+    } else if (id === "telegram" && process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+      notifiers.push(telegramNotifier(process.env.TELEGRAM_BOT_TOKEN, process.env.TELEGRAM_CHAT_ID));
+    } else {
+      console.warn(`[notifications] Provider "${id}" is unknown or missing credentials; skipping.`);
+    }
+  }
+  return notifiers;
+}
+
+export function shouldNotify(lead: Lead, settings: BusinessSettings): boolean {
+  return lead.is_legitimate && lead.lead_score >= settings.notify_threshold;
+}
+
+/** Sends the lead to every enabled provider. Returns true if at least one succeeded; never throws. */
+export async function notifyLead(lead: Lead): Promise<boolean> {
+  const results = await sendToAll({
+    leadId: lead.id,
+    score: lead.lead_score,
+    summary: lead.summary ?? "",
+    postExcerpt: lead.post_text.length > 280 ? `${lead.post_text.slice(0, 277)}...` : lead.post_text,
+    suggestedResponse: lead.ai_response,
+    postUrl: lead.url,
+    dashboardUrl: env.appUrl(),
+    source: lead.source_channel ? `${lead.source} (${lead.source_channel})` : lead.source,
+  });
+  return results.some((result) => result.ok);
+}
+
+export interface SendResult {
+  provider: string;
+  ok: boolean;
+  error?: string;
+}
+
+/** Sends a sample lead to every enabled provider so the setup can be checked from the Settings page. */
+export function sendTestNotification(): Promise<SendResult[]> {
+  return sendToAll({
+    leadId: "test",
+    score: 88,
+    summary: "Test notification: bride looking for makeup for herself and 4 bridesmaids in Lehi",
+    postExcerpt:
+      "Hi all! Looking for a makeup artist for my wedding on June 14 in Lehi, me + 4 bridesmaids. Any recommendations?",
+    suggestedResponse: "This is where the suggested reply goes. If you can read this, Discord notifications work.",
+    postUrl: null,
+    dashboardUrl: env.appUrl(),
+    source: "LeadScout test",
+  });
+}
+
+async function sendToAll(notification: LeadNotification): Promise<SendResult[]> {
+  const notifiers = enabledNotifiers();
+  const settled = await Promise.allSettled(notifiers.map((notifier) => notifier.send(notification)));
+  return settled.map((result, i) => {
+    if (result.status === "fulfilled") return { provider: notifiers[i].id, ok: true };
+    console.error(`[notifications] ${notifiers[i].id} failed:`, result.reason);
+    const error = result.reason instanceof Error ? result.reason.message : String(result.reason);
+    return { provider: notifiers[i].id, ok: false, error };
+  });
+}
+
+export type { LeadNotification, Notifier } from "./types";

@@ -1,0 +1,203 @@
+/**
+ * Schema migrations, applied in order on startup. Append new ones; never edit applied ones.
+ * Conventions: arrays and objects are JSON text, booleans are 0/1, timestamps are ISO-8601 UTC text.
+ */
+const NOW = `(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
+
+export const migrations: { id: number; name: string; sql: string }[] = [
+  {
+    id: 1,
+    name: "init",
+    sql: `
+      create table business_settings (
+        id                    integer primary key check (id = 1),
+        business_name         text not null,
+        website               text,
+        business_type         text,
+        home_location         text,
+        service_radius_miles  integer not null default 40,
+        priority_locations    text not null default '[]',
+        services_offered      text not null default '[]',
+        business_description  text,
+        response_style        text,
+        min_lead_score        integer not null default 40 check (min_lead_score between 0 and 100),
+        notify_threshold      integer not null default 70 check (notify_threshold between 0 and 100),
+        lead_rules            text,
+        scan_keywords         text not null default '[]',
+        rss_feeds             text not null default '[]',
+        reddit_subreddits     text not null default '[]',
+        job_search_terms      text not null default '[]',
+        job_search_location   text,
+        facebook_groups       text not null default '[]',
+        updated_at            text not null default ${NOW}
+      );
+
+      create table leads (
+        id                text primary key,
+
+        -- ingestion
+        source            text not null,          -- e.g. 'facebook', 'reddit'
+        source_channel    text,                   -- e.g. a Facebook group or subreddit name
+        ingestion_method  text not null default 'manual',
+        external_id       text not null,          -- stable id within the source (normalized URL, post id...)
+        url               text,
+        post_text         text not null,
+        author_name       text,
+        posted_at         text,
+        content_hash      text not null,          -- hash of normalized post text, for duplicate detection
+        post_kind         text not null default 'post' check (post_kind in ('post', 'listing')),
+
+        -- classification
+        is_legitimate     integer not null default 0,
+        lead_score        integer not null default 0 check (lead_score between 0 and 100),
+        score_reason      text,
+        summary           text,
+        service_category  text,
+        service_detail    text,
+        location          text,
+        location_tier     text,                   -- priority | service_area | outside | unknown
+        event_type        text,
+        event_date        text,                   -- as mentioned in the post
+        event_date_iso    text,                   -- YYYY-MM-DD, when resolvable
+        analysis          text,                   -- raw model output (JSON)
+        model             text,
+
+        -- response
+        ai_response       text,
+        response_history  text not null default '[]',
+
+        -- tracking
+        status            text not null default 'new'
+                            check (status in ('new', 'responded', 'replied', 'booked', 'dismissed')),
+        result            text,
+        notes             text,
+        created_at        text not null default ${NOW},
+        updated_at        text not null default ${NOW},
+        responded_at      text,
+        replied_at        text,
+        booked_at         text,
+        dismissed_at      text,
+        notified_at       text,
+
+        unique (source, external_id),
+        unique (source, content_hash)
+      );
+
+      create index leads_status_idx on leads (status);
+      create index leads_score_idx on leads (lead_score desc, created_at desc);
+
+      create table source_state (
+        source_id        text primary key,
+        cursor           text,                    -- JSON
+        last_run_at      text,
+        last_success_at  text,
+        last_error       text,
+        last_fetched     integer not null default 0,
+        last_matched     integer not null default 0,
+        last_created     integer not null default 0
+      );
+    `,
+  },
+  {
+    id: 2,
+    name: "retention",
+    sql: `
+      -- Keys of every post ever saved, kept after old leads are deleted so the scanner
+      -- doesn't analyze (and alert on) the same post again.
+      create table seen_posts (
+        source        text not null,
+        external_id   text not null,
+        content_hash  text not null,
+        seen_at       text not null default ${NOW}
+      );
+      create index seen_posts_external_idx on seen_posts (source, external_id);
+      create index seen_posts_hash_idx on seen_posts (source, content_hash);
+      create index seen_posts_seen_at_idx on seen_posts (seen_at);
+      insert into seen_posts (source, external_id, content_hash, seen_at)
+        select source, external_id, content_hash, created_at from leads;
+
+      create index leads_created_at_idx on leads (created_at);
+    `,
+  },
+  {
+    id: 3,
+    name: "facebook_group_skips",
+    sql: `
+      create table facebook_group_skips (
+        group_id text primary key,
+        name text not null,
+        url text not null,
+        reason text not null
+      );
+    `,
+  },
+  {
+    id: 4,
+    name: "post_keys",
+    sql: `
+      -- Every key identifying a saved post (source id, text hash, Facebook post id, text prefix).
+      -- A new post matching any key from the same source is a duplicate. Replaces seen_posts and,
+      -- like it, outlives deleted leads for a while so scans don't re-alert on them.
+      create table post_keys (
+        source   text not null,
+        key      text not null,
+        lead_id  text,
+        seen_at  text not null default ${NOW},
+        primary key (source, key)
+      );
+      create index post_keys_seen_at_idx on post_keys (seen_at);
+      create index post_keys_lead_idx on post_keys (lead_id);
+
+      insert or ignore into post_keys (source, key, lead_id, seen_at)
+        select source, 'id:' || external_id, id, created_at from leads;
+      insert or ignore into post_keys (source, key, lead_id, seen_at)
+        select source, 'hash:' || content_hash, id, created_at from leads;
+      insert or ignore into post_keys (source, key, seen_at)
+        select source, 'id:' || external_id, seen_at from seen_posts;
+      insert or ignore into post_keys (source, key, seen_at)
+        select source, 'hash:' || content_hash, seen_at from seen_posts;
+      drop table seen_posts;
+    `,
+  },
+  {
+    id: 5,
+    name: "channel_stats",
+    sql: `
+      -- Per-channel history (e.g. per Facebook group) used to rank how often each is scanned.
+      -- Kept separately from leads so it survives lead retention.
+      create table channel_scans (
+        source            text not null,
+        channel_key       text not null,
+        name              text,
+        first_scanned_at  text not null,
+        last_scanned_at   text not null,
+        scans             integer not null default 0,
+        last_posts        integer not null default 0,
+        primary key (source, channel_key)
+      );
+      create table channel_leads (
+        source       text not null,
+        channel_key  text not null,
+        lead_id      text not null,
+        lead_score   integer not null,
+        found_at     text not null default ${NOW},
+        primary key (source, lead_id)
+      );
+      create index channel_leads_lookup_idx on channel_leads (source, channel_key, found_at);
+    `,
+  },
+  {
+    id: 6,
+    name: "channel_overrides",
+    sql: `
+      -- Manual tier pins (e.g. "always scan this group as hot"), set with npm run facebook:tier.
+      create table channel_overrides (
+        source       text not null,
+        channel_key  text not null,
+        tier         text not null check (tier in ('hot', 'warm', 'cold')),
+        set_at       text not null default ${NOW},
+        primary key (source, channel_key)
+      );
+    `,
+  },
+];

@@ -1,0 +1,62 @@
+// Regression test for the Facebook group reader against a fake page that behaves like Facebook:
+// posts unload when scrolled past, timestamps are scrambled and only readable from a hover
+// tooltip, post links resolve on hover, Q&A answers are nested, and the sidebar traps the wheel.
+// Run: npx tsx --conditions=react-server --tsconfig tsconfig.json scripts/facebook-feed.test.mts
+import { chromium } from "playwright";
+import { readGroup } from "@/lib/sources/facebook-groups";
+
+const H = 3600e3, D = 24 * H;
+const now = Date.now();
+const fmt = (t: number) => new Date(t).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).replace(/, (\d+:\d+)/, " at $1");
+const posts = [
+  { a: "Lydia Moffitt", t: now - 0.5 * H, x: "Brides! I only have TWO dates left for 2027 bridal hair and makeup, message me!" },
+  { a: "Bella Marie", t: now - 1.5 * H, x: "Hi everyone! I'm looking for budget friendly hair and makeup artists for my wedding on May 20th, 2027, in Richfield, Utah! I'm hoping to find someone who can do hair and makeup for me and my bridal party. Does anyone have recommendations for artists in the area or anyone willing to travel to Richfield? I'd love to see their work and get pricing information!" },
+  ...Array.from({ length: 16 }, (_, i) => ({ a: `Vendor ${i}`, t: now - (3 + i * 14) * H, x: `Post ${i}: local wedding vendor announcement number ${i} with plenty of words` })),
+  ...Array.from({ length: 8 }, (_, i) => ({ a: `Old ${i}`, t: now - (8 + i) * D, x: `Old post ${i}: someone sold a dress, nothing to see here at all` })),
+];
+const scramble = (s: string) => s.split("").map((c) => c + "͏").join("");
+const html = `<!doctype html><html><head><title>(20+) Utah Weddings | Facebook</title><style>
+body{margin:0} #nav{position:fixed;left:0;top:0;width:300px;height:100vh;overflow-y:auto;overscroll-behavior:contain}
+#main{margin-left:320px;width:700px} .slot{min-height:500px} #tip{position:fixed;bottom:0;right:0;pointer-events:none}
+</style></head><body><div id="nav">${"<div style='height:40px'>x</div>".repeat(80)}</div>
+<div id="main" role="main"><h1>Utah Weddings</h1><div role="feed" id="feed"><div>sort group feed by<br>New posts</div></div></div>
+<script>
+const posts = ${JSON.stringify(posts.map((p, i) => ({ ...p, when: fmt(p.t), id: 3664388963700000 + i, decoy: scramble("nrdtsSoeopi" + (i % 9)) })))};
+let shown = 0; const feed = document.getElementById("feed");
+function render(slot, p) {
+  slot.innerHTML = '<div role="article"><h3><a href="/groups/569970016490615/user/1/">' + p.a + '</a></h3>' +
+    '<span>' + "Facebook\\n".repeat(4) + '</span><a class="ts" href="?">' + p.decoy + '</a>' +
+    '<div data-ad-preview="message"><div dir="auto">' + p.x.slice(0, 160) + (p.x.length > 160 ? '…' : '') + '</div></div>' +
+    (p.x.length > 160 ? '<div role="button" class="more">See more</div>' : '') +
+    '<div role="article" aria-label="Answer by Someone"><a href="?">' + "x\\u034F1\\u034Fh\\u034F" + '</a><div dir="auto">Messaged you!</div></div></div>';
+  const more = slot.querySelector(".more");
+  if (more) more.onclick = () => { slot.querySelector('[data-ad-preview] div').textContent = p.x; more.remove(); };
+  const ts = slot.querySelector(".ts");
+  ts.onmouseenter = () => { console.log("enter " + p.a);
+    ts.setAttribute("href", "https://www.facebook.com/groups/569970016490615/posts/" + p.id + "/?__cft__[0]=x");
+    let tip = document.getElementById("tip"); if (!tip) { tip = document.createElement("div"); tip.id = "tip"; tip.setAttribute("role", "tooltip"); document.body.appendChild(tip); }
+    tip.textContent = p.when; };
+  ts.onmouseleave = () => { console.log("leave " + p.a); document.getElementById("tip")?.remove(); };
+}
+function more() { for (let i = 0; i < 3 && shown < posts.length; i++, shown++) { const slot = document.createElement("div"); slot.className = "slot"; slot.dataset.i = shown; feed.appendChild(slot); render(slot, posts[shown]); } }
+more();
+addEventListener("scroll", () => {
+  if (innerHeight + scrollY > document.body.scrollHeight - 800) setTimeout(more, 200);
+  // Virtualize: empty posts far above the screen (Facebook keeps the slot but drops its content).
+  for (const slot of feed.querySelectorAll(".slot")) { const r = slot.getBoundingClientRect();
+    if (r.bottom < -1500 && slot.innerHTML) { slot.style.height = r.height + "px"; slot.innerHTML = ""; }
+    else if (!slot.innerHTML && r.bottom > -1500 && r.top < innerHeight + 1500) render(slot, posts[Number(slot.dataset.i)]); }
+});
+</script></body></html>`;
+
+const browser = await chromium.launch(); const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const page = await context.newPage();
+await context.route("**/*", (r) => new URL(r.request().url()).hostname === "www.facebook.com" ? r.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : r.abort());
+const out = await readGroup(page, "https://www.facebook.com/groups/569970016490615");
+const bella = out.find((p) => p.authorName === "Bella Marie");
+console.log(`\nreturned ${out.length} posts (want 14: Lydia, Bella and vendors 0-11; the rest are over 7 days old)`);
+console.log("Bella found:", !!bella, "| full text (See more expanded):", bella?.text.includes("pricing information"), "| answer leaked:", bella?.text.includes("Messaged"));
+console.log("Bella link:", bella?.url, "| time:", bella?.postedAt);
+console.log("authors:", out.map((p) => p.authorName).join(", "));
+console.log("all have real times:", out.every((p) => p.postedAt), "| all have post links:", out.every((p) => p.url?.includes("/posts/")));
+await browser.close();

@@ -1,0 +1,267 @@
+import "server-only";
+import { filterNewPosts } from "@/lib/db/leads";
+import { listSourceStates, saveSourceState } from "@/lib/db/source-state";
+import { getSettings } from "@/lib/db/settings";
+import { listFacebookGroupSkips } from "@/lib/db/facebook-group-skips";
+import { ingestPosts } from "@/lib/pipeline/process";
+import { automatedSources, type AutomatedLeadSource, type RawPost } from "@/lib/sources";
+import { postKeys } from "@/lib/dedup";
+import { keywordMatcher } from "@/lib/sources/normalize";
+import type { BusinessSettings, Lead, SourceState } from "@/lib/types";
+
+/** Upper bound on AI analyses per source per run, to keep cost and run time predictable. */
+const MAX_ANALYSES_PER_SOURCE = Number(process.env.SCAN_MAX_ANALYSES_PER_SOURCE || 25);
+/** Posts older than this are ignored; they're unlikely to still need someone. */
+const MAX_AGE_DAYS = Number(process.env.SCAN_MAX_AGE_DAYS || 14);
+/** SCAN_DEBUG=true also logs every post that gets filtered out, and why. */
+const DEBUG = process.env.SCAN_DEBUG === "true";
+
+function log(sourceId: string, message: string) {
+  console.log(`[scan] ${sourceId}: ${message}`);
+}
+
+const preview = (text: string) => JSON.stringify(text.replace(/\s+/g, " ").trim().slice(0, 90));
+const seconds = (since: number) => `${((Date.now() - since) / 1000).toFixed(1)}s`;
+
+export interface SourceScanSummary {
+  sourceId: string;
+  label: string;
+  status: "ok" | "skipped" | "error";
+  message?: string;
+  fetched: number;
+  matched: number;
+  created: number;
+  notified: number;
+}
+
+let running: Promise<SourceScanSummary[]> | null = null;
+
+/**
+ * Runs every configured automated source once: fetch → keyword filter → analyze/score/respond
+ * → store → notify. Concurrent calls share the in-flight run.
+ */
+export function runScan(): Promise<SourceScanSummary[]> {
+  running ??= scanAll().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+async function scanAll(): Promise<SourceScanSummary[]> {
+  const started = Date.now();
+  const [settings, states, sources] = await Promise.all([getSettings(), listSourceStates(), automatedSources()]);
+  console.log(`[scan] starting scan of ${sources.length} source(s)`);
+  const summaries: SourceScanSummary[] = [];
+  for (const source of sources) {
+    const state = states.find((s) => s.source_id === source.id);
+    summaries.push(await scanSource(source, settings, state));
+  }
+
+  const ran = summaries.filter((s) => s.status === "ok");
+  const failed = summaries.filter((s) => s.status === "error");
+  const skipped = summaries.filter((s) => s.status === "skipped");
+  const created = summaries.reduce((sum, s) => sum + s.created, 0);
+  const notified = summaries.reduce((sum, s) => sum + s.notified, 0);
+  console.log(
+    `[scan] done in ${seconds(started)}: ${created} new lead(s), ${notified} notification(s) | ` +
+      `ran: ${ran.map((s) => s.sourceId).join(", ") || "none"} | ` +
+      `failed: ${failed.map((s) => s.sourceId).join(", ") || "none"} | ` +
+      `skipped: ${skipped.map((s) => s.sourceId).join(", ") || "none"}`,
+  );
+  if (ran.length === 0 && failed.length === 0) {
+    console.log("[scan] no source is set up yet; see the reasons above (or the scan panel on the Leads page)");
+  }
+  return summaries;
+}
+
+async function scanSource(
+  source: AutomatedLeadSource,
+  settings: BusinessSettings,
+  state: SourceState | undefined,
+): Promise<SourceScanSummary> {
+  const summary: SourceScanSummary = {
+    sourceId: source.id,
+    label: source.label,
+    status: "ok",
+    fetched: 0,
+    matched: 0,
+    created: 0,
+    notified: 0,
+  };
+
+  const missing = source.missingConfig(settings);
+  if (missing) {
+    log(source.id, `skipped: ${missing}`);
+    return { ...summary, status: "skipped", message: missing };
+  }
+
+  if (source.minIntervalMinutes && state?.last_run_at) {
+    const nextRun = Date.parse(state.last_run_at) + source.minIntervalMinutes * 60 * 1000;
+    if (Date.now() < nextRun) {
+      const time = new Date(nextRun).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      log(source.id, `skipped: ran recently; runs at most every ${source.minIntervalMinutes} min, next after ${time}`);
+      return { ...summary, status: "skipped", message: `Runs at most every ${source.minIntervalMinutes} min; next after ${time}.` };
+    }
+  }
+
+  const startedAt = new Date().toISOString();
+  const started = Date.now();
+  log(source.id, "running");
+  // Posts are processed as a stream: a source can hand them over as it reads them (emit), and
+  // each batch goes through the same steps in order while the source keeps fetching, so a lead
+  // is analyzed and alerted on right away. Sources that don't emit just return all posts at the end.
+  const matcher = source.prefiltered ? null : keywordMatcher(settings.scan_keywords);
+  const totals = { fetched: 0, recent: 0, matched: 0, unseen: 0, analyzed: 0, queued: 0 };
+  const created: Lead[] = [];
+  const errors: string[] = [];
+  let queue: Promise<void> = Promise.resolve();
+
+  const processBatch = async (posts: RawPost[]) => {
+    const cutoff = Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+    const recent = posts.filter((post) => !post.postedAt || Date.parse(post.postedAt) >= cutoff);
+    const matched = matcher ? recent.filter((post) => matcher.test(post.text)) : recent;
+    const unseen = await filterNewPosts(matched.map((post) => ({ ...post, keys: postKeys(post) })));
+    // Oldest first, so if we hit the cap the newer posts are picked up next run.
+    const room = Math.max(0, MAX_ANALYSES_PER_SOURCE - totals.analyzed);
+    const batch = unseen.sort((a, b) => (a.postedAt ?? "").localeCompare(b.postedAt ?? "")).slice(0, room);
+
+    totals.fetched += posts.length;
+    totals.recent += recent.length;
+    totals.matched += matched.length;
+    totals.unseen += unseen.length;
+    totals.analyzed += batch.length;
+    totals.queued += unseen.length - batch.length;
+
+    if (DEBUG) {
+      const recentSet = new Set(recent);
+      const matchedSet = new Set(matched);
+      const unseenKeys = new Set(unseen.map((p) => `${p.source}|${p.externalId}`));
+      for (const post of posts) {
+        const reason = !recentSet.has(post)
+          ? `too old (${post.postedAt?.slice(0, 10)})`
+          : !matchedSet.has(post)
+            ? "no keyword"
+            : !unseenKeys.has(`${post.source}|${post.externalId}`)
+              ? "seen before"
+              : null;
+        if (reason) log(source.id, `  skip [${reason}] ${preview(post.text)}`);
+      }
+    }
+
+    for (const r of await ingestPosts(batch, source.id, settings)) {
+      if (r.status === "created") {
+        const lead = r.lead;
+        created.push(lead);
+        log(
+          source.id,
+          `  ${lead.is_legitimate ? "LEAD" : "not a lead"} [${lead.lead_score}] ${lead.service_category ?? "?"} · ` +
+            `${lead.location ?? "no location"}${lead.notified_at ? " · notified" : ""} | ${preview(lead.summary || lead.post_text)}`,
+        );
+      } else if (r.status === "duplicate") {
+        log(source.id, `  duplicate (saved meanwhile) ${preview(r.post.text)}`);
+      } else {
+        errors.push(r.error);
+        log(source.id, `  ERROR analyzing ${preview(r.post.text)}: ${r.error}`);
+      }
+    }
+  };
+
+  const emit = (posts: RawPost[]) => {
+    if (posts.length === 0) return;
+    queue = queue.then(() => processBatch(posts)).catch((err) => {
+      errors.push(err instanceof Error ? err.message : String(err));
+      log(source.id, `  ERROR processing posts: ${errors.at(-1)}`);
+    });
+  };
+
+  try {
+    let result: Awaited<ReturnType<AutomatedLeadSource["scan"]>>;
+    try {
+      result = await source.scan({ settings, cursor: state?.cursor ?? null, emit });
+    } finally {
+      // Finish analyzing whatever was already read, even if the source then failed.
+      await queue;
+    }
+    emit(result.posts);
+    await queue;
+
+    log(source.id, `fetched ${totals.fetched} post(s) in ${seconds(started)}`);
+    for (const warning of result.warnings ?? []) log(source.id, `warning: ${warning}`);
+    log(
+      source.id,
+      `${totals.fetched} fetched → ${totals.recent} from the last ${MAX_AGE_DAYS} days → ` +
+        `${totals.matched} ${matcher ? "mention a keyword" : "(no keyword filter)"} → ${totals.unseen} not seen before → ` +
+        `analyzed ${totals.analyzed}${totals.queued ? ` (cap ${MAX_ANALYSES_PER_SOURCE}; ${totals.queued} wait for the next run)` : ""}`,
+    );
+    if (totals.fetched === 0) {
+      log(source.id, "nothing fetched; see the source's lines above for what each feed/group/search returned");
+    } else if (matcher && totals.recent > 0 && totals.matched === 0) {
+      log(source.id, `no post mentions a keyword (${settings.scan_keywords.join(", ")}); set SCAN_DEBUG=true to see the posts`);
+    }
+
+    summary.fetched = totals.fetched;
+    summary.matched = totals.matched;
+    summary.created = created.length;
+    summary.notified = created.filter((lead) => lead.notified_at).length;
+    const problems = [
+      ...(result.warnings ?? []),
+      ...errors,
+      ...(totals.queued ? [`${totals.queued} more posts queued for the next run`] : []),
+    ];
+    if (problems.length) summary.message = [...new Set(problems)].slice(0, 5).join("; ");
+    log(
+      source.id,
+      `finished in ${seconds(started)}: ${created.filter((lead) => lead.is_legitimate).length} lead(s), ` +
+        `${created.filter((lead) => !lead.is_legitimate).length} not leads, ${summary.notified} notified, ${errors.length} error(s)`,
+    );
+
+    // Only advance the cursor once everything it covers was processed; dedup makes re-reading safe.
+    const complete = totals.queued === 0 && errors.length === 0;
+    await saveSourceState({
+      source_id: source.id,
+      ...(complete && result.cursor !== undefined ? { cursor: result.cursor } : {}),
+      last_run_at: startedAt,
+      last_success_at: startedAt,
+      last_error: summary.message ?? null,
+      last_fetched: summary.fetched,
+      last_matched: summary.matched,
+      last_created: summary.created,
+    });
+  } catch (err) {
+    summary.status = "error";
+    summary.message = err instanceof Error ? err.message : String(err);
+    summary.fetched = totals.fetched;
+    summary.matched = totals.matched;
+    summary.created = created.length;
+    summary.notified = created.filter((lead) => lead.notified_at).length;
+    if (created.length) log(source.id, `${created.length} post(s) were analyzed before the failure and are saved`);
+    log(source.id, `FAILED after ${seconds(started)}: ${summary.message}`);
+    if (DEBUG) console.error(err);
+    await saveSourceState({ source_id: source.id, last_run_at: startedAt, last_error: summary.message }).catch(
+      (saveErr) => console.error("[scan] failed to save state:", saveErr),
+    );
+  }
+  return summary;
+}
+
+/** Status of every automated source, for the dashboard. */
+export async function sourceStatuses() {
+  const [settings, states, sources] = await Promise.all([getSettings(), listSourceStates(), automatedSources()]);
+  return sources.map((source) => {
+    const state = states.find((s) => s.source_id === source.id);
+    return {
+      id: source.id,
+      label: source.label,
+      missingConfig: source.missingConfig(settings),
+      lastRunAt: state?.last_run_at ?? null,
+      lastSuccessAt: state?.last_success_at ?? null,
+      lastError: state?.last_error ?? null,
+      lastFetched: state?.last_fetched ?? 0,
+      lastMatched: state?.last_matched ?? 0,
+      lastCreated: state?.last_created ?? 0,
+      skippedGroups: source.id === "facebook-groups" ? listFacebookGroupSkips() : [],
+    };
+  });
+}
+
+export type SourceStatus = Awaited<ReturnType<typeof sourceStatuses>>[number];
