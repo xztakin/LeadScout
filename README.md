@@ -176,6 +176,20 @@ Duplicates are skipped. Each saved post is stored under several keys: its source
 
 **Analytics** shows leads discovered, responded to, replies, bookings, conversion rate (bookings ÷ responded), median time to respond, and a breakdown by source/group and service, so you can see which groups and sources are worth your time.
 
+## How leads are scored
+
+The AI doesn't pick the score. It answers factual questions about each post: the exact words where the author asks for a provider and where they advertise their own services, who wrote it (someone looking, a provider advertising, or other), their intent, service, location, and whether there's a date, several people, or paid production work. LeadScout then adds fixed points:
+
+| Part | Points |
+| --- | --- |
+| Intent | hiring now 40 · asking for recommendations 38 · just considering 22 · none 0 |
+| Service | bridal/wedding 25 · other offered services 20 · unspecified 15 · not offered 5 |
+| Location | priority area 20 · in the radius 12–18 (closer is more) · not stated 9 · outside but asks for travel 7 · outside 2 |
+| Timing & value | 5, +5 for a specific date, +5 for several people or paid production work |
+| Bonus | +10 for cosplay and for film/video requests (film, movie, music video, commercial, TV), with full service points too; edit `BONUS_SERVICES` in `src/lib/ai/classify.ts` to change |
+
+Providers advertising their own services, posts with no request (advice, opinions, product questions), and requests outside the service area (unless they ask for someone to travel) are not leads and score at most 15. Distances come from a built-in table of Utah places (`src/lib/geo/places.ts`), not the AI's guess. Each lead's "why" shows the breakdown. `scripts/lead-scoring.test.mts` checks real-world examples against the configured model.
+
 ## Configuration
 
 Everything about the business lives in the `business_settings` table and is editable on the Settings page. Nothing about a specific business is hard-coded.

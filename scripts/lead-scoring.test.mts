@@ -1,0 +1,37 @@
+// Regression test for lead scoring with the configured AI model (needs Ollama running, or an OpenAI key).
+// Real-world posts: vendor ads must be rejected (≤ 15), real requests must score ≥ 70.
+// Run: npx tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/lead-scoring.test.mts
+import { classifyPost } from "@/lib/ai/classify";
+import { getSettings } from "@/lib/db/settings";
+const settings = await getSettings();
+const lydia = "Brides! I only have TWO Saturday dates left for 2026! October 17 & November 14 are still available, and I'm looking to fill these dates ASAP! I'll be offering special pricing for weddings booked on these dates, so if you're still looking for your bridal hair and makeup artist, send me a message to inquire! Let's get you glam for your big day!";
+const bella = "HAIR + MAKEUP ARTIST RECOMMENDATIONS??\nHi everyone! I'm looking for budget friendly hair and makeup artists for my wedding on May 20th, 2027, in Richfield, Utah! I'm hoping to find someone who can do hair and makeup for me and my bridal party.\nDoes anyone have recommendations for artists in the area or anyone willing to travel to Richfield? I'd love to see their work and get pricing information!";
+const cases: [string, boolean, string][] = [
+  ["Lydia ad #1", false, lydia], ["Lydia ad #2", false, lydia], ["Lydia ad #3", false, lydia],
+  ["Bella #1", true, bella], ["Bella #2", true, bella], ["Bella #3", true, bella],
+  ["vendor: discounted weddings", false, "Booking Discounted weddings!!! 100$ an hour for upcoming weddings!!!! Message me for more info, hair and makeup available"],
+  ["vendor: new MUA in Orem", false, "Hi! I'm Mariana, a makeup artist who recently moved to Orem! I'm offering affordable bridal and event makeup, message me to book your trial"],
+  ["vendor: booking 2027", false, "MAKE YOUR WEDDING BEAUTIFUL! Booking 2027. Bridal hair and makeup packages for you and your bridesmaids, DM for rates"],
+  ["Lehi bride + 5", true, "Getting married June 14 in Lehi!! Need hair and makeup for me + 5 bridesmaids. Who do you all love?"],
+  ["Provo engagement", true, "Looking for a makeup artist for engagement photos next weekend in Provo. Any recommendations?"],
+  ["SFX short film", true, "Student short film in Provo needs someone who can do zombie SFX makeup for 6 extras on Oct 25. Small budget but paid!"],
+  ["hair-only SLC", true, "ISO hair stylist for wedding on June 5, 2027 in SLC. I just moved here and don't know anyone yet, would love recommendations!"],
+  ["foundation question", false, "What foundation do you guys use for oily skin? Mine keeps sliding off by noon"],
+  ["contacts vs glasses", false, "Should I wear contacts or glasses for my wedding? My makeup artist says either works but I can't decide"],
+  ["music video gig", true, "Paid gig: looking for a makeup artist for a music video shoot in Orem on Oct 20, 3 performers. DM me your portfolio!"],
+  ["casual lmk", true, "if anyone knows a good mua in pleasant grove for my sister's prom next month lmk!!"],
+  ["cosplay: Salt Lake Comic Con", true, "Looking for someone to do my cosplay makeup for FanX Salt Lake Comic Con on Sept 25! Going as Jinx from Arcane, need blue hair look + tattoos"],
+  ["cosplay: group shoot, no date", true, "Anyone know a makeup artist who does cosplay? Our group of 4 wants to do a Demon Slayer photoshoot in Provo"],
+  ["cosplay: costume question", false, "What wig brand do you guys use for cosplay? Mine always tangles"],
+  ["film: feature, no date", true, "Indie feature film shooting in Salt Lake this winter needs a key makeup artist. Paid, union rates. Send your resume!"],
+  ["past date: Grantsville 10/10/26", false, "Anyone who can do my hair for my friends wedding this Saturday 10/10/26 in grantsville Utah let me know!"],
+  ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
+];
+let fails = 0;
+for (const [label, want, text] of cases) {
+  const a = await classifyPost({ source: "facebook", externalId: "x", url: null, text, channel: "Utah Weddings" }, settings);
+  const ok = a.is_legitimate === want && (want ? a.lead_score >= 70 : a.lead_score <= 15);
+  if (!ok) fails++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${label.padEnd(26)} ${a.is_legitimate ? "LEAD" : "not "} [${String(a.lead_score).padStart(3)}] ${(a as unknown as { author_role: string }).author_role.padEnd(16)} | ${a.score_reason.slice(0, 95)}`);
+}
+console.log(`\n${cases.length - fails}/${cases.length} as expected (leads ≥ 70, non-leads ≤ 15)`);

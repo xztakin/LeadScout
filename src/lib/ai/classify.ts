@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { milesBetween } from "@/lib/geo/places";
+import { eventHasPassed } from "./event-dates";
 import { generateJson } from "./llm";
 import { businessContext, today } from "./business-context";
 import type { RawPost } from "@/lib/sources";
@@ -12,42 +13,47 @@ import {
   type LeadAnalysis,
 } from "@/lib/types";
 
+/**
+ * Lead classification. The model answers factual questions about a post (who wrote it, what they
+ * want, where, when, for how many people); the score is then computed from those answers with
+ * fixed points (see scoreLead), so it's consistent between runs and explainable. Letting the model
+ * pick a 0-100 number directly drifted by 30+ points on the same post.
+ */
+
 export function serviceCategories(settings: BusinessSettings): string[] {
   return [...settings.services_offered, GENERAL_SERVICE, OTHER_SERVICE];
 }
 
+const AUTHOR_ROLES = ["seeking_service", "offering_service", "other"] as const;
+const INTENTS = ["hire_now", "asking_recommendations", "considering", "none"] as const;
+
 function systemPrompt(settings: BusinessSettings): string {
-  return `You qualify sales leads for a local business by reading social media posts.
+  return `You read social media posts for a local business and answer factual questions about each one.
 
 ${businessContext(settings)}
 Today's date: ${today()}
+${settings.lead_rules ? `\nWhat counts as a lead for this business:\n${settings.lead_rules}\n` : ""}
+Answer each field carefully:
 
-Decide whether the post is a realistic lead: someone currently looking to hire (or asking for recommendations for) a service this business provides, for themselves or on behalf of someone else. This includes freelance or contract gigs posted by businesses or productions.
-${settings.lead_rules ? `\nBusiness-specific lead rules (these override the general guidance below):\n${settings.lead_rules}\n` : ""}
-Not legitimate leads:
-- Service providers advertising themselves, or posts promoting a business
-- Regular employment listings, unless the business-specific rules say otherwise; people offering to work for free/for exposure
-- Requests for DIY tips, product recommendations, or tutorials
-- Posts about events that have already happened, or reviews/complaints about past providers
-- Requests clearly outside the service area, unless the post explicitly asks for (or welcomes) someone willing to travel there
-- Requests for services the business doesn't offer
-- Spam, jokes, or posts with no request at all
-
-Score the lead from 0 to 100 using this rubric, then sum:
-- Intent (0-40): explicitly asking to hire or for a recommendation = 30-40; asking about prices/availability or "thinking about" hiring = 15-29; no clear intent = 0-14.
-- Service fit (0-25): wedding/bridal requests are the most valuable (21-25); photoshoots, special events, Halloween/SFX, cosplay, film/video and performances are strong (15-22); vague or general requests = 10-15; services not offered = 0-5.
-- Location (0-20): in or next to a priority area = 17-20; elsewhere within the service radius = 10-16; location not mentioned = 7-10; outside the service area but asking for someone willing to travel = 4-8; outside the service area otherwise = 0-3.
-- Timing and value (0-15): a specific upcoming date, multiple people (bridal party, cast, group), a paid production, or ongoing gig work = 10-15; no date or a single small job = 5-9; unpaid/trade-only or the date has passed = 0-4.
-Non-legitimate posts should score 20 or below.
-
-Field guidance:
-- service_category: the closest match from the allowed list. Use "${GENERAL_SERVICE}" when they just want this kind of service (e.g. a hair stylist or makeup artist) without saying what for, and "${OTHER_SERVICE}" for anything that doesn't fit.
-- location: the city/area as written in the post (or implied by a local group name), otherwise null.
-- location_tier: "priority" if in or right next to a priority area, "service_area" if elsewhere within the radius, "outside" if beyond it, "unknown" if not stated.
-- open_to_travel: true only if the post explicitly asks for or welcomes someone traveling to them (e.g. "anyone willing to travel to Richfield?"), otherwise false.
-- event_date: the date or timeframe as the post states it ("next weekend", "June 14"), otherwise null. event_date_iso: your best resolution to YYYY-MM-DD relative to today's date, or null if it can't be pinned to a day.
-- summary: one short sentence describing what they want, e.g. "Bride needs makeup for 5 bridesmaids on June 14 in Lehi."
-- score_reason: one or two sentences explaining the score, mentioning the biggest positive and negative factors.`;
+- request_quote: copy the exact words where the author asks to find, hire, or get recommendations for a provider (e.g. "needs someone who can do zombie SFX makeup", "ISO hair stylist", "any recommendations?"), or null if there are none. Asking for opinions or advice ("should I wear contacts or glasses?") is not a request for a provider.
+- offer_quote: copy the exact words where the author advertises THEIR OWN services, openings, prices or booking (e.g. "I only have two dates left", "DM me to book", "I'm offering affordable bridal makeup"), or null if there are none. Telling readers who are "still looking for an artist" to contact the author is an offer. In a gig or job posting, "send me your portfolio" or "DM me" is part of the request, not an offer.
+- author_role: who wrote the post and why.
+  "seeking_service": the author (or someone they speak for) wants to hire or find a provider, e.g. a bride asking for hair and makeup recommendations, "ISO hair stylist for my wedding", a production or photographer posting a paid gig for an artist.
+  "offering_service": the author is a provider promoting THEIR OWN services, availability, openings, discounts or portfolio, even when the post addresses people who are "still looking" for an artist. Examples: "Brides! I only have two dates left, message me to book", "Booking 2027 now, DM for rates", "I'm a new makeup artist in Orem offering affordable bridal makeup", vendor shout-outs and giveaways.
+  "other": anything else (product questions, sharing photos, general chat, venue or dress questions).
+- intent: "hire_now" (wants to book someone), "asking_recommendations" (asking who to hire), "considering" (asking about prices or thinking about it), "none" (no request to hire anyone; always "none" when author_role is not "seeking_service").
+- is_legitimate: true only if author_role is "seeking_service" AND they want a service this business offers AND it fits the lead rules above (e.g. salon staff jobs don't count). Asking for DIY tips, product advice, or opinions is not a lead.
+- service_category: the closest match from the allowed list. Use "${GENERAL_SERVICE}" when they want this kind of service without saying what for, and "${OTHER_SERVICE}" for anything that doesn't fit.
+- location: the city or area as written in the post (or implied by a local group name), otherwise null.
+- location_tier: "priority" if in or right next to a priority area, "service_area" if elsewhere within the service radius, "outside" if beyond it, "unknown" if not stated.
+- open_to_travel: true only if the post explicitly asks for or welcomes someone traveling to them.
+- has_specific_date: true if they give a specific upcoming date or date range for the event. If the date has already passed, the event is over and is_legitimate is false.
+- multiple_people: true if it's for more than one person (bridal party, bridesmaids, cast, group, family).
+- paid_production: true if it's paid gig or production work (film, video, photo shoot, theater, brand).
+- event_type: e.g. wedding, engagement photos, prom, film shoot; otherwise null.
+- event_date: the date or timeframe as the post states it, otherwise null. event_date_iso: your best resolution to YYYY-MM-DD, or null. Resolve relative dates ("this Saturday", "next weekend") from when the post was written ("Posted at"), not from today.
+- summary: one short sentence describing what the AUTHOR wants or is doing. For providers advertising, say so, e.g. "Makeup artist advertising two open Saturday dates." For requests, e.g. "Bride needs hair and makeup for her and 5 bridesmaids on June 14 in Lehi."
+- notes: one short sentence on anything notable (budget, urgency, unusual details).`;
 }
 
 function responseSchema(settings: BusinessSettings) {
@@ -55,51 +61,116 @@ function responseSchema(settings: BusinessSettings) {
   return {
     type: "object",
     additionalProperties: false,
+    // Order matters for small models: decide who wrote it before anything else.
     required: [
+      "request_quote",
+      "offer_quote",
+      "author_role",
+      "intent",
       "summary",
       "is_legitimate",
       "service_category",
       "service_detail",
       "location",
       "location_tier",
+      "open_to_travel",
+      "has_specific_date",
+      "multiple_people",
+      "paid_production",
       "event_type",
       "event_date",
       "event_date_iso",
-      "open_to_travel",
-      "score_reason",
-      "lead_score",
+      "notes",
     ],
     properties: {
+      request_quote: nullableString,
+      offer_quote: nullableString,
+      author_role: { type: "string", enum: [...AUTHOR_ROLES] },
+      intent: { type: "string", enum: [...INTENTS] },
       summary: { type: "string" },
       is_legitimate: { type: "boolean" },
       service_category: { type: "string", enum: serviceCategories(settings) },
       service_detail: { ...nullableString, description: "Specific service requested, in a few words" },
       location: nullableString,
       location_tier: { type: "string", enum: [...LOCATION_TIERS] },
+      open_to_travel: { type: "boolean" },
+      has_specific_date: { type: "boolean" },
+      multiple_people: { type: "boolean" },
+      paid_production: { type: "boolean" },
       event_type: { ...nullableString, description: "e.g. wedding, engagement photos, prom, film shoot" },
       event_date: nullableString,
       event_date_iso: nullableString,
-      open_to_travel: { type: "boolean" },
-      score_reason: { type: "string" },
-      lead_score: { type: "integer", description: "0-100, per the rubric" },
+      notes: { type: "string" },
     },
   };
 }
 
 const analysisSchema = z.object({
+  request_quote: z.string().nullable().catch(null),
+  offer_quote: z.string().nullable().catch(null),
+  author_role: z.enum(AUTHOR_ROLES).catch("other"),
+  intent: z.enum(INTENTS).catch("none"),
   summary: z.string(),
   is_legitimate: z.boolean(),
   service_category: z.string(),
   service_detail: z.string().nullable(),
   location: z.string().nullable(),
-  location_tier: z.enum(LOCATION_TIERS),
+  location_tier: z.enum(LOCATION_TIERS).catch("unknown"),
+  open_to_travel: z.boolean().catch(false),
+  has_specific_date: z.boolean().catch(false),
+  multiple_people: z.boolean().catch(false),
+  paid_production: z.boolean().catch(false),
   event_type: z.string().nullable(),
   event_date: z.string().nullable(),
   event_date_iso: z.string().nullable(),
-  open_to_travel: z.boolean().catch(false),
-  score_reason: z.string(),
-  lead_score: z.coerce.number(),
+  notes: z.string().catch(""),
 });
+
+type Facts = z.infer<typeof analysisSchema>;
+
+/** Most points a non-lead can have, so they sort below every real lead. */
+const NON_LEAD_MAX = 15;
+
+/**
+ * Score = intent (0-40) + service fit (0-25) + location (0-20) + timing & value (0-15).
+ * Returns the score and a short breakdown for the dashboard's "why".
+ */
+/** Services worth extra points on top of the normal service score (matched in category, service or event text). */
+const BONUS_SERVICES: { pattern: RegExp; label: string; points: number }[] = [
+  { pattern: /cosplay/i, label: "cosplay", points: 10 },
+  { pattern: /\b(film|movie|short film|music video|video|commercial|tv|television)\b/i, label: "film", points: 10 },
+];
+
+export function scoreLead(
+  facts: Pick<
+    Facts,
+    "intent" | "service_category" | "service_detail" | "event_type" | "open_to_travel" | "has_specific_date" | "multiple_people" | "paid_production"
+  >,
+  locationTier: Facts["location_tier"],
+  miles: number | null,
+): { score: number; breakdown: string } {
+  const intent = { hire_now: 40, asking_recommendations: 38, considering: 22, none: 0 }[facts.intent];
+
+  const category = facts.service_category.toLowerCase();
+  const serviceText = [facts.service_category, facts.service_detail, facts.event_type].filter(Boolean).join(" ");
+  const bonus = BONUS_SERVICES.find((b) => b.pattern.test(serviceText));
+  const service = /bridal|wedding/.test(category) || bonus ? 25 : category === GENERAL_SERVICE.toLowerCase() ? 15 : category === OTHER_SERVICE.toLowerCase() ? 5 : 20;
+
+  let location: number;
+  if (locationTier === "priority") location = 20;
+  else if (locationTier === "service_area") location = miles === null ? 14 : miles <= 30 ? 18 : miles <= 60 ? 16 : miles <= 100 ? 14 : 12;
+  else if (locationTier === "unknown") location = 9;
+  else location = facts.open_to_travel ? 7 : 2;
+
+  const timing = Math.min(15, 5 + (facts.has_specific_date ? 5 : 0) + (facts.multiple_people || facts.paid_production ? 5 : 0));
+
+  return {
+    score: Math.min(100, intent + service + location + timing + (bonus?.points ?? 0)),
+    breakdown:
+      `Intent ${intent}/40, service ${service}/25, location ${location}/20, timing & value ${timing}/15` +
+      (bonus ? `, +${bonus.points} ${bonus.label} bonus` : ""),
+  };
+}
 
 export async function classifyPost(post: RawPost, settings: BusinessSettings): Promise<LeadAnalysis> {
   const userContent = [
@@ -113,7 +184,7 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
     .filter((line): line is string => typeof line === "string")
     .join("\n");
 
-  const analysis = await generateJson(
+  const raw = await generateJson(
     systemPrompt(settings),
     userContent,
     "lead_analysis",
@@ -121,45 +192,69 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
     analysisSchema,
   );
 
-  let score = Math.round(Math.min(100, Math.max(0, analysis.lead_score)));
+  // Anchor the model's judgment in the quotes it extracted (small models misread who's asking):
+  // asking for someone without advertising → seeking; no request at all → no intent to hire.
+  const hasOffer = Boolean(raw.offer_quote?.trim());
+  // Fallback when the model quoted nothing at all: plain request wording in the post.
+  const hasRequest =
+    Boolean(raw.request_quote?.trim()) ||
+    (!hasOffer && /\b(looking for|need(s|ed)?|iso|in search of|anyone know|recommend(ation)?s?|seeking|hiring)\b/i.test(post.text));
+  const facts: Facts = { ...raw };
+  if (hasRequest && !hasOffer) facts.author_role = "seeking_service";
+  if (hasOffer && !hasRequest) facts.author_role = "offering_service";
+  if (!hasRequest) facts.intent = "none";
+  else if (facts.intent === "none" && facts.author_role === "seeking_service") facts.intent = "asking_recommendations";
+
+  const categories = serviceCategories(settings);
+  const service = categories.find((c) => c.toLowerCase() === facts.service_category.toLowerCase()) ?? OTHER_SERVICE;
 
   // Decide in/out of area from real distance when the place is known; the model misjudges
   // distances (e.g. calls Richfield "outside" a 150-mile radius around American Fork).
-  let locationTier = analysis.location_tier;
-  let distanceNote = "";
-  const miles = milesBetween(analysis.location, settings.home_location);
+  let locationTier = facts.location_tier;
+  const miles = milesBetween(facts.location, settings.home_location);
   if (miles !== null) {
-    const home = settings.home_location?.split(",")[0];
-    distanceNote = ` (About ${Math.round(miles)} miles from ${home}.)`;
-    if (miles > settings.service_radius_miles) {
-      locationTier = "outside";
-    } else if (locationTier === "outside" || locationTier === "unknown") {
-      // The model scored location as out of area (0-8 points); in-area is worth 10-16.
-      if (locationTier === "outside") score = Math.min(100, score + 8);
-      locationTier = "service_area";
-    }
+    if (miles > settings.service_radius_miles) locationTier = "outside";
+    else if (locationTier === "outside" || locationTier === "unknown") locationTier = "service_area";
   }
 
-  // Enforce rules models (especially small local ones) don't always follow.
-  // Out-of-area posts only count when they explicitly ask for someone willing to travel.
-  const isLegitimate = analysis.is_legitimate && (locationTier !== "outside" || analysis.open_to_travel);
-  if (!isLegitimate) score = Math.min(score, 20);
-  const isoDate = analysis.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(analysis.event_date_iso)
-    ? analysis.event_date_iso
-    : null;
+  // A lead must be someone looking for a service (not a provider advertising), with a real
+  // request, that the model judged a fit, in the area (or asking for someone to travel).
+  const isoDate = facts.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(facts.event_date_iso) ? facts.event_date_iso : null;
+  const reasons: string[] = [];
+  // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
+  if (eventHasPassed(post.text, isoDate, post.postedAt ?? null)) reasons.push("The event date has already passed");
+  if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
+  else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
+  else if (facts.intent === "none") reasons.push("No request to hire anyone");
+  else if (!facts.is_legitimate) reasons.push("Not a fit for this business");
+  if (locationTier === "outside" && !facts.open_to_travel) reasons.push("Outside the service area");
+  const isLegitimate = reasons.length === 0;
 
-  const categories = serviceCategories(settings);
-  const service = categories.find((c) => c.toLowerCase() === analysis.service_category.toLowerCase()) ?? OTHER_SERVICE;
+  const { score, breakdown } = scoreLead({ ...facts, service_category: service }, locationTier, miles);
+  const home = settings.home_location?.split(",")[0];
+  const distanceNote = miles !== null ? ` About ${Math.round(miles)} miles from ${home}.` : "";
+
+
 
   return {
-    ...analysis,
+    summary: facts.summary,
     is_legitimate: isLegitimate,
     service_category: service,
-    lead_score: score,
+    service_detail: facts.service_detail,
+    location: facts.location,
     location_tier: locationTier,
+    event_type: facts.event_type,
+    event_date: facts.event_date,
     event_date_iso: isoDate,
-    score_reason:
-      (analysis.is_legitimate && !isLegitimate ? `Outside the service area. ${analysis.score_reason}` : analysis.score_reason) +
-      distanceNote,
-  };
+    lead_score: isLegitimate ? score : Math.min(score, NON_LEAD_MAX),
+    score_reason: [
+      isLegitimate ? `${breakdown}.` : `${reasons.join(". ")}.`,
+      facts.notes,
+      distanceNote.trim(),
+    ]
+      .filter(Boolean)
+      .join(" "),
+    // Kept in the stored analysis for reference.
+    ...{ author_role: facts.author_role, intent: facts.intent, open_to_travel: facts.open_to_travel },
+  } as LeadAnalysis;
 }
