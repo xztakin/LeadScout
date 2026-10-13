@@ -12,7 +12,8 @@ export interface LeadNotification {
 /** A place to send high-scoring lead alerts. Add Slack, SMS, push, etc. by implementing this. */
 export interface Notifier {
   id: string;
-  send(notification: LeadNotification): Promise<void>;
+  /** Sends the alert; returns the provider's reference to it (e.g. a message id) when there is one. */
+  send(notification: LeadNotification): Promise<string | void>;
 }
 
 /** Shared plain-text rendering for providers that don't need custom formatting. */

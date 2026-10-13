@@ -9,6 +9,28 @@ import { parseFeed } from "./rss";
 
 const MAX_AGE_DAYS = 7;
 const SUBREDDITS_PER_REQUEST = 10;
+/** Reddit rejects long search queries; stay under its 512-character limit once encoded. */
+const MAX_QUERY_LENGTH = 400;
+
+/**
+ * A Reddit search query from the business's keywords: `makeup OR mua OR "hair stylist" OR …`.
+ * Skips emoji and exact-match markers ("=word" → word). Keywords that don't fit are left out.
+ */
+export function redditSearchQuery(keywords: string[]): string {
+  const terms = [...new Set(
+    keywords
+      .map((k) => k.replace(/^=/, "").trim().toLowerCase())
+      .filter((k) => /[a-z]/i.test(k))
+      .map((k) => (/\s|-/.test(k) ? `"${k.replace(/"/g, "")}"` : k)),
+  )];
+  let query = "";
+  for (const term of terms) {
+    const next = query ? `${query} OR ${term}` : term;
+    if (next.length > MAX_QUERY_LENGTH) break;
+    query = next;
+  }
+  return query;
+}
 const hasApiCredentials = () => Boolean(process.env.REDDIT_CLIENT_ID && process.env.REDDIT_CLIENT_SECRET);
 
 let token: { value: string; expiresAt: number } | null = null;
@@ -60,7 +82,7 @@ export const redditSource: AutomatedLeadSource = {
     return settings.reddit_subreddits.length > 0 ? null : "Add subreddits on the Settings page.";
   },
 
-  async scan({ settings }) {
+  async scan({ settings, cursor }) {
     const auth = hasApiCredentials() ? await accessToken() : null;
     const cutoff = Date.now() / 1000 - MAX_AGE_DAYS * 24 * 60 * 60;
     const posts: RawPost[] = [];
@@ -74,14 +96,34 @@ export const redditSource: AutomatedLeadSource = {
     for (let i = 0; i < names.length; i += SUBREDDITS_PER_REQUEST) chunks.push(names.slice(i, i + SUBREDDITS_PER_REQUEST));
     console.log(`[reddit] reading ${auth ? "OAuth API" : "public RSS feeds (no account)"}: r/${names.join(", r/")}`);
 
-    for (const [index, chunk] of chunks.entries()) {
-      const label = `r/${chunk.join("+")}`;
+    // Per group of subreddits, two feeds: a keyword search over the past week (finds matching
+    // posts the newest-100 feed has already scrolled past), and the newest posts (Reddit's search
+    // matches exact words only; the keyword filter after this also catches typos like "makup").
+    const query = redditSearchQuery(settings.scan_keywords);
+    const requests = chunks.flatMap((chunk) => {
       const path = chunk.map(encodeURIComponent).join("+");
+      const q = encodeURIComponent(query);
+      const search = auth
+        ? `https://oauth.reddit.com/r/${path}/search?q=${q}&restrict_sr=1&sort=new&t=week&limit=100&raw_json=1`
+        : `https://www.reddit.com/r/${path}/search/.rss?q=${q}&restrict_sr=on&sort=new&t=week&limit=100`;
+      const latest = auth
+        ? `https://oauth.reddit.com/r/${path}/new?limit=100&raw_json=1`
+        : `https://www.reddit.com/r/${path}/new/.rss?limit=100`;
+      return [
+        ...(query ? [{ label: `search r/${chunk.join("+")}`, url: search }] : []),
+        { label: `new in r/${chunk.join("+")}`, url: latest },
+      ];
+    });
+
+    // Without an account Reddit allows very few requests (a second one seconds later got HTTP 429),
+    // so make one per scan and take turns; Reddit runs every 30 min, so each feed is read hourly.
+    // With API credentials the limits are higher: read them all.
+    const turn = cursor && typeof cursor === "object" && "nextRequest" in cursor ? Number(cursor.nextRequest) || 0 : 0;
+    const due = auth || requests.length === 0 ? requests : [requests[turn % requests.length]];
+
+    for (const [index, { label, url }] of due.entries()) {
       if (!auth && index > 0) await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
-        const url = auth
-          ? `https://oauth.reddit.com/r/${path}/new?limit=100&raw_json=1`
-          : `https://www.reddit.com/r/${path}/new/.rss?limit=100`;
         const res = await fetch(url, {
           headers: auth
             ? { Authorization: `Bearer ${auth}`, "User-Agent": userAgent() }
@@ -133,6 +175,6 @@ export const redditSource: AutomatedLeadSource = {
     if (successfulFeeds === 0 && warnings.length > 0) {
       throw new Error(warnings.join("; "));
     }
-    return { posts, warnings };
+    return { posts, warnings, ...(!auth ? { cursor: { nextRequest: (turn + 1) % Math.max(1, requests.length) } } : {}) };
   },
 };

@@ -1,6 +1,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 import type { BusinessSettings, Lead } from "@/lib/types";
+import { recordNotification } from "@/lib/db/notifications";
 import { consoleNotifier, discordNotifier, telegramNotifier, emailConfig, emailNotifier } from "./providers";
 import type { LeadNotification, Notifier } from "./types";
 
@@ -17,7 +18,7 @@ export function enabledNotifiers(): Notifier[] {
         .map((id) => id.trim().toLowerCase())
         .filter(Boolean)
     : [
-        process.env.DISCORD_WEBHOOK_URL && "discord",
+        process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_CHANNEL_ID && "discord",
         process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID && "telegram",
         emailConfig() && "email",
       ].filter((id): id is string => Boolean(id));
@@ -26,8 +27,8 @@ export function enabledNotifiers(): Notifier[] {
   for (const id of ids) {
     if (id === "console") {
       notifiers.push(consoleNotifier);
-    } else if (id === "discord" && process.env.DISCORD_WEBHOOK_URL) {
-      notifiers.push(discordNotifier(process.env.DISCORD_WEBHOOK_URL));
+    } else if (id === "discord" && process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_CHANNEL_ID) {
+      notifiers.push(discordNotifier(process.env.DISCORD_BOT_TOKEN, process.env.DISCORD_CHANNEL_ID));
     } else if (id === "telegram" && process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
       notifiers.push(telegramNotifier(process.env.TELEGRAM_BOT_TOKEN, process.env.TELEGRAM_CHAT_ID));
     } else if (id === "email" && emailConfig()) {
@@ -43,9 +44,26 @@ export function shouldNotify(lead: Lead, settings: BusinessSettings): boolean {
   return lead.is_legitimate && lead.lead_score >= settings.notify_threshold;
 }
 
-/** Sends the lead to every enabled provider. Returns true if at least one succeeded; never throws. */
-export async function notifyLead(lead: Lead): Promise<boolean> {
-  const results = await sendToAll({
+/**
+ * Sends the lead to every enabled provider (or only `channels`), and records each alert sent.
+ * Returns true if at least one succeeded; never throws.
+ */
+export async function notifyLead(lead: Lead, channels?: string[]): Promise<boolean> {
+  const results = await sendToAll(leadNotification(lead), channels);
+  for (const result of results) {
+    if (result.ok && result.provider !== "console") {
+      try {
+        recordNotification(lead.id, result.provider, result.ref ?? null);
+      } catch (err) {
+        console.error("[notifications] couldn't record the alert:", err);
+      }
+    }
+  }
+  return results.some((result) => result.ok);
+}
+
+function leadNotification(lead: Lead): LeadNotification {
+  return {
     leadId: lead.id,
     score: lead.lead_score,
     summary: lead.summary ?? "",
@@ -54,14 +72,15 @@ export async function notifyLead(lead: Lead): Promise<boolean> {
     postUrl: lead.url,
     dashboardUrl: env.appUrl(),
     source: lead.source_channel ? `${lead.source} (${lead.source_channel})` : lead.source,
-  });
-  return results.some((result) => result.ok);
+  };
 }
 
 export interface SendResult {
   provider: string;
   ok: boolean;
   error?: string;
+  /** The provider's reference to the message sent (Discord message id, email Message-ID). */
+  ref?: string;
 }
 
 /** Sends a sample lead to every enabled provider so the setup can be checked from the Settings page. */
@@ -79,11 +98,11 @@ export function sendTestNotification(): Promise<SendResult[]> {
   });
 }
 
-async function sendToAll(notification: LeadNotification): Promise<SendResult[]> {
-  const notifiers = enabledNotifiers();
+async function sendToAll(notification: LeadNotification, channels?: string[]): Promise<SendResult[]> {
+  const notifiers = enabledNotifiers().filter((n) => !channels || channels.includes(n.id));
   const settled = await Promise.allSettled(notifiers.map((notifier) => notifier.send(notification)));
   return settled.map((result, i) => {
-    if (result.status === "fulfilled") return { provider: notifiers[i].id, ok: true };
+    if (result.status === "fulfilled") return { provider: notifiers[i].id, ok: true, ref: result.value || undefined };
     console.error(`[notifications] ${notifiers[i].id} failed:`, result.reason);
     const error = result.reason instanceof Error ? result.reason.message : String(result.reason);
     return { provider: notifiers[i].id, ok: false, error };

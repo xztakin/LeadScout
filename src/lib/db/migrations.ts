@@ -314,4 +314,23 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       create index channel_post_dates_posted_idx on channel_post_dates (posted_at);
     `,
   },
+  {
+    id: 12,
+    name: "lead_notifications",
+    sql: `
+      -- Every alert sent for a lead, with the provider's message reference (Discord message id,
+      -- email Message-ID), so alerts can be found, cleaned up and not sent twice.
+      -- removed_at: deleted from Discord / moved to the inbox's trash by the clean-up script.
+      create table lead_notifications (
+        id           integer primary key autoincrement,
+        lead_id      text not null,
+        channel      text not null,
+        message_ref  text,
+        sent_at      text not null default ${NOW},
+        removed_at   text,
+        unique (channel, message_ref)
+      );
+      create index lead_notifications_lead_idx on lead_notifications (lead_id);
+    `,
+  },
 ];

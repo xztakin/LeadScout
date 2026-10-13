@@ -138,7 +138,12 @@ Set `FACEBOOK_EMAIL_CODES_ENABLED=true` to also retrieve Facebook login codes fr
 
 ### Reddit
 
-Reads public subreddit RSS feeds without a Reddit account or API keys. Configure names under **Settings → Subreddits**. Defaults are local communities: r/Utah, r/SaltLakeCity, r/Provo, r/utahcounty, r/ogden, r/StGeorge, r/BYU, r/UVU and r/uofu. National wedding subreddits (r/weddingplanning and the like) produced no leads in testing: almost all posts are general advice from people outside the service area. All subreddits are read in one combined request, which stays clear of Reddit's rate limit.
+Reads public subreddit RSS feeds without a Reddit account or API keys. Configure names under **Settings → Subreddits**. Defaults are local communities: r/Utah, r/SaltLakeCity, r/Provo, r/utahcounty, r/ogden, r/StGeorge, r/BYU, r/UVU and r/uofu. National wedding subreddits (r/weddingplanning and the like) produced no leads in testing: almost all posts are general advice from people outside the service area. Each scan reads the subreddits as one combined feed, two ways:
+
+- **Keyword search:** posts from the past week matching your **Settings → Keywords** (`makeup OR mua OR "hair stylist" OR …`). This finds matching posts in busy subreddits that the newest-posts feed has already scrolled past.
+- **Newest posts:** Reddit's search only matches exact words, so this catches typos ("makup artist") through LeadScout's typo-tolerant keyword filter.
+
+Without a Reddit account, Reddit allows very few requests, so each scan makes one request and alternates between the two. Reddit runs every 30 minutes, so each feed is read hourly. With API credentials (below), both are read every scan.
 
 Reads up to 100 newest posts per community and keeps posts from the past seven days. Your keywords, lead rules, and duplicate checks still apply. Checks run at most every 30 minutes with two seconds between public-feed requests. Reddit can block feeds or rate-limit them: HTTP 429 stops further requests for that scan, and the dashboard shows the problem. Any posts already fetched remain available for analysis.
 
@@ -259,9 +264,12 @@ Alerts go out as soon as each lead is found, not at the end of a scan: the Faceb
 
 ### Discord
 
-1. In Discord: **Server Settings → Integrations → Webhooks → New Webhook**, pick the channel, then **Copy Webhook URL**.
-2. Put it in `.env.local` as `DISCORD_WEBHOOK_URL=...` and restart `npm run dev`.
-3. On the **Settings** page, click **Send test notification**. A sample lead should appear in the channel.
+Alerts are posted by a Discord bot. The same bot lets `npm run notifications:cleanup` find and delete old alerts.
+
+1. **Create the bot:** go to https://discord.com/developers/applications → **New Application**. Under **Bot**, click **Reset Token** and copy the token into `.env.local` as `DISCORD_BOT_TOKEN=...`.
+2. **Invite it:** under **OAuth2 → URL Generator**, tick the **bot** scope. Then tick the permissions **View Channels**, **Send Messages**, **Embed Links** and **Read Message History**, plus **Manage Messages** if older alerts were posted by a webhook. Open the generated link and add the bot to your server.
+3. **Pick the channel:** in Discord, turn on **User Settings → Advanced → Developer Mode**. Right-click the alerts channel → **Copy Channel ID**, and put it in `.env.local` as `DISCORD_CHANNEL_ID=...`. If the channel is private, add the bot's role to it.
+4. **Test it:** restart the app, then on the **Settings** page click **Send test notification**. A sample lead should appear in the channel.
 
 Leads arrive as an embed: the title links to the post, and the suggested reply is in a code block so it's easy to copy from your phone. Mentions in post text (like `@everyone`) never ping your server. Rate limits are retried once.
 

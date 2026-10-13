@@ -10,7 +10,7 @@ export const consoleNotifier: Notifier = {
 
 const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 3)}...` : text);
 
-/** Builds a Discord webhook payload with the lead as an embed. */
+/** Builds a Discord message with the lead as an embed. */
 export function discordPayload(n: LeadNotification) {
   const fields = [
     { name: "Post", value: truncate(n.postExcerpt, 1024) },
@@ -20,7 +20,6 @@ export function discordPayload(n: LeadNotification) {
   ].filter(Boolean);
 
   return {
-    username: "LeadScout",
     // Post text comes from strangers; never let "@everyone" or role mentions in it ping the server.
     allowed_mentions: { parse: [] },
     embeds: [
@@ -36,13 +35,21 @@ export function discordPayload(n: LeadNotification) {
   };
 }
 
-/** Posts to a Discord channel via an incoming webhook (DISCORD_WEBHOOK_URL). */
-export function discordNotifier(webhookUrl: string): Notifier {
+/**
+ * Posts to a Discord channel as a bot (DISCORD_BOT_TOKEN + DISCORD_CHANNEL_ID). The same bot reads
+ * and deletes past alerts for `npm run notifications:cleanup`.
+ */
+export function discordNotifier(botToken: string, channelId: string): Notifier {
   return {
     id: "discord",
     async send(n) {
       const body = JSON.stringify(discordPayload(n));
-      const post = () => fetch(webhookUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body });
+      const post = () =>
+        fetch(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bot ${botToken}` },
+          body,
+        });
 
       let res = await post();
       if (res.status === 429) {
@@ -53,8 +60,12 @@ export function discordNotifier(webhookUrl: string): Notifier {
       }
       if (!res.ok) {
         const detail = await res.text().catch(() => "");
-        throw new Error(`Discord webhook failed (${res.status}): ${truncate(detail, 300)}`);
+        const hint = res.status === 403 ? " (does the bot have View Channel, Send Messages and Embed Links in that channel?)" : "";
+        throw new Error(`Discord failed (${res.status})${hint}: ${truncate(detail, 300)}`);
       }
+      // The message id lets the clean-up script find and delete it later.
+      const message = (await res.json().catch(() => null)) as { id?: string } | null;
+      return message?.id;
     },
   };
 }
@@ -127,7 +138,8 @@ export function emailNotifier(config: EmailConfig): Notifier {
     id: "email",
     async send(n) {
       const message = emailMessage(n);
-      await transport.sendMail({ from: `LeadScout <${config.from}>`, to: config.to, ...message });
+      const info = await transport.sendMail({ from: `LeadScout <${config.from}>`, to: config.to, ...message });
+      return info.messageId;
     },
   };
 }

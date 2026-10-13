@@ -26,7 +26,8 @@ In `.env.production`, set at least:
 DASHBOARD_PASSWORD=<a long password>        # required: the dashboard is otherwise open
 APP_URL=https://leads.yourdomain.com          # links in alerts
 SCAN_INTERVAL_MINUTES=15                     # the container starts with scanning on (npm start -- --scan)
-DISCORD_WEBHOOK_URL=...
+DISCORD_BOT_TOKEN=...
+DISCORD_CHANNEL_ID=...
 NOTIFY_EMAIL_TO=contact@kissedbykenzie.com
 IMAP_...=...                                  # same as your .env.local, if you use email
 FACEBOOK_SCRAPER_ENABLED=true
