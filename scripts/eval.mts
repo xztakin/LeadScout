@@ -48,9 +48,9 @@ console.log(`evaluating ${cases.length} of ${set.cases.length} cases (${cases.fi
 
 const started = Date.now();
 const results: EvalResult[] = new Array(cases.length);
-let next = 0, done = 0;
+let next = 0, done = 0, failedInARow = 0, aborted: string | null = null;
 async function worker() {
-  while (next < cases.length) {
+  while (next < cases.length && !aborted) {
     const i = next++;
     const c = cases[i];
     const passed_filter = prefilterReason(c.text, matcher) !== null;
@@ -61,8 +61,12 @@ async function worker() {
         { now: new Date(c.as_of) },
       );
       results[i] = { id: c.id, label: c.label, predicted: a.is_legitimate ? "lead" : "not", passed_filter, score: a.lead_score, reason: a.score_reason };
+      failedInARow = 0;
     } catch (err) {
       results[i] = { id: c.id, label: c.label, predicted: "error", passed_filter, score: null, reason: null, error: String(err) };
+      // Several failures in a row means the model went away (e.g. Ollama stopped): stop instead of
+      // recording hundreds of errors and saving a run that would skew the next comparison.
+      if (++failedInARow >= 5) aborted = String(err);
     }
     done++;
     if (done % 10 === 0 || done === cases.length) {
@@ -74,6 +78,10 @@ async function worker() {
 }
 await Promise.all(Array.from({ length: concurrency }, worker));
 console.log("\n");
+if (aborted) {
+  console.error(`Stopped after ${done} of ${cases.length}: 5 posts in a row failed to classify, so the model is probably unreachable.\n${aborted}\nNothing was saved. Fix the model (e.g. start the app or ollama serve) and run again.`);
+  process.exit(1);
+}
 
 // Metrics. "AI" judges the classifier alone; "pipeline" also counts leads the keyword filter would drop.
 function metrics(predict: (r: EvalResult) => boolean) {

@@ -16,12 +16,47 @@
 // - Set OLLAMA_MANAGED=false to skip all of this and just run Next.js.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SELF = fileURLToPath(import.meta.url);
 const STOP_GRACE_MS = 5000;
+
+// LEADSCOUT_LOG_FILE (set by the macOS background service): write the app's output there instead of
+// the terminal, with a timestamp on each line, keeping the file under MAX_LOG_BYTES by rotating it
+// to <file>.1.
+const LOG_FILE = process.env.LEADSCOUT_LOG_FILE || null;
+const MAX_LOG_BYTES = 10 * 1024 * 1024;
+let logFd = null;
+let logBytes = 0;
+let partialLine = "";
+
+function rotateIfLarge(file, maxBytes = MAX_LOG_BYTES) {
+  try {
+    if (statSync(file).size > maxBytes) renameSync(file, `${file}.1`);
+  } catch {
+    // no file yet
+  }
+}
+
+function writeLog(text) {
+  if (!LOG_FILE) return void process.stdout.write(text);
+  if (logFd === null || logBytes > MAX_LOG_BYTES) {
+    if (logFd !== null) closeSync(logFd);
+    mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    rotateIfLarge(LOG_FILE, logFd === null ? MAX_LOG_BYTES : 0);
+    logFd = openSync(LOG_FILE, "a");
+    logBytes = statSync(LOG_FILE).size;
+  }
+  const lines = (partialLine + text).split("\n");
+  partialLine = lines.pop();
+  if (lines.length === 0) return;
+  const stamp = new Date().toLocaleString("sv-SE"); // 2026-10-13 14:05:09
+  const out = lines.map((line) => `${stamp} ${line}\n`).join("");
+  writeSync(logFd, out);
+  logBytes += Buffer.byteLength(out);
+}
 
 // --- watchdog mode: `run.mjs __watchdog <launcherPid> <pgid>...` --------------------------------
 if (process.argv[2] === "__watchdog") {
@@ -81,7 +116,7 @@ function groupAlive(pgid) {
 }
 
 function log(message) {
-  console.log(`[leadscout] ${message}`);
+  writeLog(`[leadscout] ${message}\n`);
 }
 
 function ollamaSettings() {
@@ -199,6 +234,7 @@ async function main() {
     } else {
       const logDir = path.join(process.cwd(), "data");
       mkdirSync(logDir, { recursive: true });
+      rotateIfLarge(path.join(logDir, "ollama.log"), 50 * 1024 * 1024);
       const logFile = openSync(path.join(logDir, "ollama.log"), "a");
       log(`starting Ollama on ${ollama.host} (log: data/ollama.log)`);
       // If Ollama stops while the app runs (crash, or something else stopped it), start it again
@@ -260,7 +296,13 @@ async function main() {
   const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   // stdin isn't shared: Next.js runs in its own process group, and a background group reading the
   // terminal would be suspended. Output still goes to this terminal.
-  startChild("Next.js", process.execPath, [nextBin, mode, ...nextArgs], { stdio: ["ignore", "inherit", "inherit"] });
+  const nextChild = startChild("Next.js", process.execPath, [nextBin, mode, ...nextArgs], {
+    stdio: ["ignore", LOG_FILE ? "pipe" : "inherit", LOG_FILE ? "pipe" : "inherit"],
+  });
+  if (LOG_FILE) {
+    nextChild.stdout.on("data", (chunk) => writeLog(chunk.toString()));
+    nextChild.stderr.on("data", (chunk) => writeLog(chunk.toString()));
+  }
 
   // --- watchdog -----------------------------------------------------------------------------
   saveProcesses();

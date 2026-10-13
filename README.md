@@ -62,6 +62,26 @@ Open http://localhost:3000. The scanning bot doesn't run yet, so you can browse 
 npm start -- --scan          # or: npm run dev -- --scan
 ```
 
+### Run in the background on a Mac
+
+```bash
+npm run service:install               # build, then start at every login (scanning bot on)
+npm run service:install -- --no-scan  # same, but the bot waits for Start
+npm run service:status
+npm run service:uninstall             # remove it (database and settings stay)
+```
+
+This adds a magnifying-glass icon to the menu bar. From there you can:
+- see whether the app and its bot are running, and when the next scan is
+- open the dashboard or the Audit page
+- start or stop the bot
+- restart or stop LeadScout
+- open the log, `data/logs/leadscout.log`, which is rotated at 10 MB
+
+LeadScout restarts itself after a crash. **Stop LeadScout** keeps it stopped until you choose **Start LeadScout** or log in again.
+
+After pulling code changes, run `npm run service:install` again to rebuild and restart it. Do the same if you move the project folder or switch Node versions.
+
 ## Automatic lead finding
 
 Each source below is optional; set up whichever you want. The dashboard's **Automatic scanning** panel shows each source's status, what the last run found, and any errors, and has **Start** / **Stop** buttons for the bot plus **Scan once** for a single run.
