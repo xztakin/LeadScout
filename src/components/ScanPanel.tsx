@@ -1,11 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SourceStatus } from "@/lib/scanner/scan";
+import type { SchedulerStatus } from "@/lib/scanner/scheduler";
 import { formatDate } from "./format";
-import { secondaryButton } from "./ui";
+import { primaryButton, secondaryButton } from "./ui";
 
-export function ScanPanel({ intervalMinutes, onScanned }: { intervalMinutes: number | null; onScanned: () => void }) {
+export function ScanPanel({ onScanned }: { onScanned: () => void }) {
+  const [scheduler, setScheduler] = useState<SchedulerStatus | null>(null);
+  const [toggling, setToggling] = useState(false);
   const [sources, setSources] = useState<SourceStatus[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -18,9 +21,51 @@ export function ScanPanel({ intervalMinutes, onScanned }: { intervalMinutes: num
     else setMessage(body.error ?? "Couldn't load source status");
   }, []);
 
+  const loadScheduler = useCallback(async () => {
+    const res = await fetch("/api/scan/scheduler");
+    if (res.ok) setScheduler(await res.json());
+  }, []);
+
   useEffect(() => {
     load();
-  }, [load]);
+    loadScheduler();
+  }, [load, loadScheduler]);
+
+  // While the bot runs, keep its status fresh, and reload the leads when a scheduled scan finishes.
+  useEffect(() => {
+    if (!scheduler?.running && !scheduler?.scanning) return;
+    const timer = setInterval(loadScheduler, 10_000);
+    return () => clearInterval(timer);
+  }, [scheduler?.running, scheduler?.scanning, loadScheduler]);
+  const wasScanning = useRef(false);
+  useEffect(() => {
+    const scanningNow = scheduler?.scanning ?? false;
+    if (wasScanning.current && !scanningNow) {
+      load();
+      onScanned();
+    }
+    wasScanning.current = scanningNow;
+  }, [scheduler?.scanning, load, onScanned]);
+
+  async function toggleScheduler(running: boolean) {
+    setToggling(true);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/scan/scheduler", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ running }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error ?? "Couldn't change scanning");
+      setScheduler(body);
+      if (running) setTimeout(loadScheduler, 1500); // show "Scanning now…"
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Couldn't change scanning");
+    } finally {
+      setToggling(false);
+    }
+  }
 
   async function resumeGroup(groupId: string) {
     setResuming(groupId);
@@ -70,16 +115,34 @@ export function ScanPanel({ intervalMinutes, onScanned }: { intervalMinutes: num
     <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold">Automatic scanning</h2>
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <span className={`h-2 w-2 rounded-full ${scheduler?.running ? "bg-emerald-500" : "bg-stone-300"}`} />
+            Scanning bot: {scheduler?.running ? "on" : "off"}
+          </h2>
           <p className="text-xs text-stone-500">
-            {intervalMinutes
-              ? `Scans every ${intervalMinutes} minute${intervalMinutes === 1 ? "" : "s"} while the server runs.`
-              : "Scheduled scans are off. Set SCAN_INTERVAL_MINUTES or call /api/scan from a cron job."}
+            {!scheduler
+              ? "Loading…"
+              : scheduler.scanning
+                ? "Scanning now…"
+                : scheduler.running
+                  ? `Scans every ${scheduler.intervalMinutes} minute${scheduler.intervalMinutes === 1 ? "" : "s"}${scheduler.nextRunAt ? `; next at ${new Date(scheduler.nextRunAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}.`
+                  : `Off until you press Start (or run npm start -- --scan). Then it scans every ${scheduler.intervalMinutes} minutes.`}
           </p>
         </div>
-        <button className={secondaryButton} onClick={scan} disabled={scanning}>
-          {scanning ? "Scanning..." : "Scan now"}
-        </button>
+        <div className="flex gap-2">
+          <button className={secondaryButton} onClick={scan} disabled={scanning || toggling || scheduler?.scanning}>
+            {scanning ? "Scanning..." : "Scan once"}
+          </button>
+          {scheduler?.running ? (
+            <button className={secondaryButton} onClick={() => toggleScheduler(false)} disabled={toggling}>
+              Stop
+            </button>
+          ) : (
+            <button className={primaryButton} onClick={() => toggleScheduler(true)} disabled={toggling || !scheduler}>
+              Start
+            </button>
+          )}
+        </div>
       </div>
       {message && <p className="mt-2 text-sm text-stone-700">{message}</p>}
       {sources && (

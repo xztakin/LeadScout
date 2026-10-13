@@ -56,11 +56,15 @@ npm run check:llm
 npm run dev      # or: npm run build && npm start
 ```
 
-Open http://localhost:3000. With `SCAN_INTERVAL_MINUTES=15` in `.env.local`, scanning starts automatically.
+Open http://localhost:3000. The scanning bot doesn't run yet, so you can browse leads and the Audit page without it touching Facebook. Press **Start** in the dashboard's scanning panel to turn it on, or start the app with it on:
+
+```bash
+npm start -- --scan          # or: npm run dev -- --scan
+```
 
 ## Automatic lead finding
 
-Each source below is optional; set up whichever you want. The dashboard's **Automatic scanning** panel shows each source's status, what the last run found, and any errors, and has a **Scan now** button.
+Each source below is optional; set up whichever you want. The dashboard's **Automatic scanning** panel shows each source's status, what the last run found, and any errors, and has **Start** / **Stop** buttons for the bot plus **Scan once** for a single run.
 
 Every scan: fetch new posts → skip anything older than 14 days or already seen → keep posts mentioning one of your **keywords** (Settings) → AI analysis and reply → save → Discord alert if the score is at or above **Notify at score**. At most 25 posts per source are analyzed per run (`SCAN_MAX_ANALYSES_PER_SOURCE`); the rest wait for the next run.
 
@@ -162,7 +166,7 @@ Every scan (scheduled or **Scan now**) explains itself in the terminal running t
 
 ### Scheduling
 
-- **Always-on machine** (your Mac, a mini PC, a VPS): set `SCAN_INTERVAL_MINUTES=15` and keep `npm start` running. The scanner runs inside the server process.
+- **Always-on machine** (your Mac, a mini PC, a VPS): run `npm start -- --scan` (or press **Start** on the dashboard). The bot runs inside the server process every `SCAN_INTERVAL_MINUTES` (default 15) until you press **Stop** or the app exits. Without `--scan`, it stays off after a restart until you press **Start**.
 - **External scheduler** (cron, launchd, GitHub Actions hitting a reachable machine): set `CRON_SECRET` and call `GET /api/scan` with the header `Authorization: Bearer <CRON_SECRET>`. LeadScout needs a machine with a persistent disk for its SQLite file, so serverless hosts like Vercel aren't supported.
 
 ## Using the dashboard
@@ -250,7 +254,7 @@ src/
       normalize.ts        URL normalization, redirect unwrapping, hashing, keyword matching
     scanner/
       scan.ts             Runs automated sources: age/dedup/keyword filters, cap, cursors, status
-      scheduler.ts        In-process interval (SCAN_INTERVAL_MINUTES), started from src/instrumentation.ts
+      scheduler.ts        In-process scan loop: dashboard Start/Stop, or --scan via src/instrumentation.ts
     ai/
       llm.ts              Provider switch (Ollama / OpenAI / OpenAI-compatible), JSON with fallbacks
       classify.ts         Lead? service, location, date, score

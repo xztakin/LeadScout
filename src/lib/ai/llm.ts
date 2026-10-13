@@ -81,8 +81,13 @@ async function complete(
   system: string,
   user: string,
   responseFormat?: OpenAI.ChatCompletionCreateParams["response_format"],
+  deterministic = false,
 ): Promise<string> {
   const cfg = config();
+  // Classification should give the same answer for the same post every time; local models sample
+  // randomly by default, which made borderline posts flip between runs. (OpenAI's reasoning models
+  // reject these parameters, so only for Ollama / OpenAI-compatible servers.)
+  const sampling = deterministic && cfg.provider !== "openai" ? { temperature: 0, seed: 42 } : {};
   try {
     const completion = await client(cfg).chat.completions.create({
       model: cfg.model,
@@ -91,6 +96,7 @@ async function complete(
         { role: "user", content: user },
       ],
       ...(responseFormat ? { response_format: responseFormat } : {}),
+      ...sampling,
     });
     return stripThinking(completion.choices[0]?.message?.content ?? "");
   } catch (err) {
@@ -140,7 +146,7 @@ export async function generateJson<T>(
   ];
   for (const [prompt, format] of attempts) {
     try {
-      return validator.parse(extractJson(await complete(prompt, user, format)));
+      return validator.parse(extractJson(await complete(prompt, user, format, true)));
     } catch (err) {
       if (err instanceof Error && /Can't reach|doesn't have the model|API_KEY/.test(err.message)) throw err;
       lastError = err;

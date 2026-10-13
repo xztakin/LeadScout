@@ -29,6 +29,11 @@ const cases: [string, boolean, string][] = [
   ["MUA cancelled, needs replacement", true, "Our makeup artist just cancelled on us!! Wedding is Nov 21 in Orem, need someone for me and 3 bridesmaids. Please help!"],
   ["other vendor: florist (mentions makeup)", false, "Hi!! I'm looking for an affordable wedding florist for my April 2027 wedding in Provo! My makeup and hair are booked, just need flowers now, let me know!"],
   ["other vendor: photographer", false, "ISO wedding photographer for June 2027 in Lehi, budget around $2000. Hair and makeup are already handled!"],
+  ["casting: background actors", false, "We will be looking for background actors for Oct 23-24-25 !!! All be some scenes for kids and several scenes for me and women !! Send us a comment that you're interested and also send me a DM with photos ! Thank you"],
+  ["casting: theater auditions", false, "UNPAID\nAuditions for The Panto Theatre's \"Alice in Pantoland\" are NOW LIVE! We are looking for a diverse cast of larger than life, boisterous, and adventurous character actors. Auditions are due November 22 and shows will tour February 2027. Come create more #MagicAtThePanto"],
+  ["photographer: family mini shoot", false, "Hello! My husband, (almost) 2 year old, and I will be visiting the Salt Lake City area next weekend (17-18). Does anyone have availability for a family shoot that weekend? We probably only need a mini shoot. Just something to remember the first trip we are taking with our daughter"],
+  ["photo editing: face swap", false, "I have a group picture but as always haha someone isn't looking. Can someone message me so I can get their face swapped?"],
+  ["HMU for vampire shoot", true, "Looking for HMU artist for this saturday shoot 6pm in Sandy in Photopia studio. Halloween Vampire shoot. Some compensation is available. Please see the earlier shoots for ideas and the link to pinintrest for inspirations."],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

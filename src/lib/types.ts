@@ -76,6 +76,9 @@ export interface Lead {
   booked_at: string | null;
   dismissed_at: string | null;
   notified_at: string | null;
+  /** Manual review from the Audit page: was the AI's decision right? */
+  review: "correct" | "wrong" | null;
+  reviewed_at: string | null;
 }
 
 /** Output of the lead classifier. */

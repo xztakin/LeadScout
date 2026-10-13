@@ -21,11 +21,9 @@ interface Filters {
 export function LeadsDashboard({
   services,
   defaultMinScore,
-  scanIntervalMinutes,
 }: {
   services: string[];
   defaultMinScore: number;
-  scanIntervalMinutes: number | null;
 }) {
   const [filters, setFilters] = useState<Filters>({
     status: "new",
@@ -70,7 +68,7 @@ export function LeadsDashboard({
 
   return (
     <div className="space-y-6">
-      <ScanPanel intervalMinutes={scanIntervalMinutes} onScanned={() => load(filters)} />
+      <ScanPanel onScanned={() => load(filters)} />
       <details className="group">
         <summary className="cursor-pointer text-sm font-medium text-stone-600 hover:text-stone-900">
           Add a post manually

@@ -13,12 +13,10 @@ export default async function LeadsPage() {
   } catch (err) {
     return <SetupError message={err instanceof Error ? err.message : String(err)} />;
   }
-  const interval = Number(process.env.SCAN_INTERVAL_MINUTES);
   return (
     <LeadsDashboard
       services={serviceCategories(settings)}
       defaultMinScore={settings.min_lead_score}
-      scanIntervalMinutes={interval > 0 ? interval : null}
     />
   );
 }

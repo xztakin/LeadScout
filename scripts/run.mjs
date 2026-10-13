@@ -1,7 +1,8 @@
 // Starts Ollama (when the app uses it) together with Next.js, and stops both when either exits
 // or the app is closed (Ctrl+C, closed terminal, kill), leaving no orphan processes.
 //
-// Usage: node scripts/run.mjs <dev|start> [next args...]   (via `npm run dev` / `npm start`)
+// Usage: node scripts/run.mjs <dev|start> [--scan] [next args...]   (via `npm run dev` / `npm start`)
+// --scan starts the scanning bot with the server (otherwise it waits for the dashboard's Start button).
 //
 // - Only manages Ollama it starts itself. If one is already running (e.g. `brew services`),
 //   it's reused and left alone on exit.
@@ -106,7 +107,10 @@ async function ollamaUp(origin) {
 }
 
 async function main() {
-  const [mode, ...nextArgs] = process.argv.slice(2);
+  const [mode, ...args] = process.argv.slice(2);
+  // --scan starts repeating scans with the server; without it, start them from the dashboard.
+  const nextArgs = args.filter((arg) => arg !== "--scan");
+  if (nextArgs.length !== args.length) process.env.LEADSCOUT_AUTO_SCAN = "true";
   if (mode !== "dev" && mode !== "start") {
     console.error("Usage: node scripts/run.mjs <dev|start> [next args...]");
     process.exit(2);

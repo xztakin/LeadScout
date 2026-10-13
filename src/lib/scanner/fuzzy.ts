@@ -72,6 +72,8 @@ export function phraseMatcher(terms: string[]): PhraseMatcher {
     const candidates = new Set<string>();
     for (let i = 0; i < words.length; i++) {
       candidates.add(words[i]);
+      // Plurals: "updos" matches "updo", "looks" matches "look".
+      if (words[i].length > 3 && words[i].endsWith("s")) candidates.add(words[i].slice(0, -1));
       if (i + 1 < words.length) candidates.add(words[i] + words[i + 1]);
       if (i + 2 < words.length) candidates.add(words[i] + words[i + 1] + words[i + 2]);
     }

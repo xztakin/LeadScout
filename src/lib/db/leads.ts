@@ -18,6 +18,8 @@ export type NewLead = Omit<
   | "booked_at"
   | "dismissed_at"
   | "notified_at"
+  | "review"
+  | "reviewed_at"
 >;
 
 const LEAD_COLUMNS = [
@@ -26,6 +28,7 @@ const LEAD_COLUMNS = [
   "service_category", "service_detail", "location", "location_tier", "event_type", "event_date",
   "event_date_iso", "analysis", "model", "ai_response", "response_history", "status", "result", "notes",
   "created_at", "updated_at", "responded_at", "replied_at", "booked_at", "dismissed_at", "notified_at",
+  "review", "reviewed_at",
 ] as const;
 
 const toLead = (row: unknown) => decodeRow<Lead>(row, { json: ["analysis", "response_history"], booleans: ["is_legitimate"] });

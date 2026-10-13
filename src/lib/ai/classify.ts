@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { milesBetween } from "@/lib/geo/places";
+import { normalizeWords, phraseMatcher } from "@/lib/scanner/fuzzy";
 import { eventHasPassed } from "./event-dates";
 import { generateJson } from "./llm";
 import { businessContext, today } from "./business-context";
@@ -37,7 +38,8 @@ Answer each field carefully:
 
 - request_quote: copy the exact words where the author asks to find, hire, or get recommendations for a provider (e.g. "needs someone who can do zombie SFX makeup", "ISO hair stylist", "any recommendations?"), or null if there are none. Asking for opinions or advice ("should I wear contacts or glasses?") is not a request for a provider.
 - offer_quote: copy the exact words where the author advertises THEIR OWN services, openings, prices or booking (e.g. "I only have two dates left", "DM me to book", "I'm offering affordable bridal makeup"), or null if there are none. Telling readers who are "still looking for an artist" to contact the author is an offer. In a gig or job posting, "send me your portfolio" or "DM me" is part of the request, not an offer.
-- hiring_for_hair_or_makeup: answer directly: is the author hiring, or looking to hire or get recommendations for, someone to do hair or makeup (for themselves, others, or a production)? True for "need a makeup artist for my wedding", "ISO hair stylist", "production needs a key MUA". False for providers advertising their own hair or makeup services, questions about products, prices, or opinions, and requests for other vendors (photographer, florist, dress shop, DJ) even if makeup is mentioned.
+- hair_makeup_quote: copy the exact words where the author asks for someone to do HAIR or MAKEUP work (e.g. "Looking for HMU artist for this Saturday shoot", "need someone to do my face for prom", "anyone know someone who can do bridal looks", "need SFX makeup for 6 extras"), or null if the post doesn't ask for hair or makeup. HMU / HMUA means hair and makeup (though "hmu" can also mean "hit me up"; judge by context).
+- hiring_for_hair_or_makeup: answer directly: is the author hiring, or looking to hire or get recommendations for, someone to do hair or makeup (for themselves, others, or a production)? True for "need a makeup artist for my wedding", "ISO hair stylist", "production needs a key MUA", "looking for HMU artist for a shoot". False for: casting calls, auditions, background actors, extras or models (even for films, theater or shoots); requests for photographers, videographers, or photo editing (e.g. face swaps, retouching); providers advertising their own hair or makeup services; questions about products, prices, or opinions; requests for other vendors (florist, dress shop, DJ) even if makeup is mentioned. A photoshoot is only a hair or makeup request if they ask for hair or makeup for it.
 - already_has_provider: true if the author says they already have or have booked a provider for this need and isn't looking for another one (e.g. "I have makeup done by a local MUA I always go to", asking what to pay their artist). False if their provider cancelled or they want a different one.
 - author_role: who wrote the post and why.
   "seeking_service": the author (or someone they speak for) wants to hire or find a provider, e.g. a bride asking for hair and makeup recommendations, "ISO hair stylist for my wedding", a production or photographer posting a paid gig for an artist.
@@ -67,6 +69,7 @@ function responseSchema(settings: BusinessSettings) {
     required: [
       "request_quote",
       "offer_quote",
+      "hair_makeup_quote",
       "hiring_for_hair_or_makeup",
       "already_has_provider",
       "author_role",
@@ -89,6 +92,7 @@ function responseSchema(settings: BusinessSettings) {
     properties: {
       request_quote: nullableString,
       offer_quote: nullableString,
+      hair_makeup_quote: nullableString,
       hiring_for_hair_or_makeup: { type: "boolean" },
       already_has_provider: { type: "boolean" },
       author_role: { type: "string", enum: [...AUTHOR_ROLES] },
@@ -114,6 +118,7 @@ function responseSchema(settings: BusinessSettings) {
 const analysisSchema = z.object({
   request_quote: z.string().nullable().catch(null),
   offer_quote: z.string().nullable().catch(null),
+  hair_makeup_quote: z.string().nullable().catch(null),
   hiring_for_hair_or_makeup: z.boolean().catch(false),
   already_has_provider: z.boolean().catch(false),
   author_role: z.enum(AUTHOR_ROLES).catch("other"),
@@ -135,6 +140,32 @@ const analysisSchema = z.object({
 });
 
 type Facts = z.infer<typeof analysisSchema>;
+
+/** Hair and makeup wording, beyond the business's keywords: slang and phrasings people use. */
+const HAIR_MAKEUP_TERMS = [
+  "hmu", "hmua", "mua", "makeup", "make up", "makeup artist", "hair", "hair stylist", "hairstylist", "hairdresser",
+  "updo", "blowout", "braids", "curls", "lashes", "glam", "glam squad", "beauty team", "sfx", "special effects",
+  "prosthetics", "face paint", "do my face", "do her face", "do our faces", "face done", "faces done", "face beat",
+  "bridal look", "bridal looks", "=look", "=looks", "maquillaje", "maquillista", "peinado",
+  // wedding slang for hair and makeup
+  "do bridesmaids", "doing bridesmaids", "do the bride", "doing the bride", "bridesmaids done", "bridal party done",
+  "get ready", "getting ready",
+  // SFX slang
+  "gore", "gory", "zombie", "wounds", "special fx", "prosthetic",
+];
+
+/**
+ * True if the model's quote (a) actually appears in the post, so it isn't invented, and (b) actually
+ * mentions hair or makeup (the business's keywords or HAIR_MAKEUP_TERMS, typo-tolerant).
+ */
+function quoteMentionsHairOrMakeup(quote: string | null, postText: string, settings: BusinessSettings): boolean {
+  if (!quote?.trim()) return false;
+  const postWords = new Set(normalizeWords(postText));
+  const quoteWords = normalizeWords(quote);
+  const inPost = quoteWords.length > 0 && quoteWords.filter((w) => postWords.has(w)).length / quoteWords.length >= 0.8;
+  if (!inPost) return false;
+  return phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(quote);
+}
 
 /** Most points a non-lead can have, so they sort below every real lead. */
 const NON_LEAD_MAX = 15;
@@ -232,12 +263,17 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
   // A lead must be someone looking for a service (not a provider advertising), with a real
   // request, that the model judged a fit, in the area (or asking for someone to travel).
   const isoDate = facts.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(facts.event_date_iso) ? facts.event_date_iso : null;
+  // The yes/no answer alone is too easy to get wrong (it said yes to casting calls and photographer
+  // requests). Require evidence: a quote that is really in the post and really mentions hair or makeup.
+  const hairMakeupEvidence = quoteMentionsHairOrMakeup(raw.hair_makeup_quote, post.text, settings);
   const reasons: string[] = [];
   // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
   if (eventHasPassed(post.text, isoDate, post.postedAt ?? null)) reasons.push("The event date has already passed");
   if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
-  else if (!facts.hiring_for_hair_or_makeup) reasons.push("Not hiring anyone for hair or makeup");
+  else if (!facts.hiring_for_hair_or_makeup || !hairMakeupEvidence) {
+    reasons.push("Not asking for hair or makeup (e.g. a casting call, photographer, or other vendor request)");
+  }
   else if (facts.already_has_provider && !quotedRequest) reasons.push("Already has a provider; not looking for another");
   else if (facts.intent === "none") reasons.push("No request to hire anyone");
   else if (!facts.is_legitimate) reasons.push("Not a fit for this business");
@@ -273,6 +309,7 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
       author_role: facts.author_role,
       intent: facts.intent,
       hiring_for_hair_or_makeup: facts.hiring_for_hair_or_makeup,
+      hair_makeup_quote: raw.hair_makeup_quote,
       open_to_travel: facts.open_to_travel,
     },
   } as LeadAnalysis;

@@ -1,26 +1,97 @@
 import "server-only";
 import { runScan } from "./scan";
 
-const globalForScheduler = globalThis as unknown as { leadScoutScheduler?: NodeJS.Timeout };
-
 /**
- * Runs a scan every SCAN_INTERVAL_MINUTES inside the Next.js server process.
- * Use this when LeadScout runs on an always-on machine (`npm start`). On serverless
- * hosts, call /api/scan from a cron job instead.
+ * Repeating scans inside the Next.js server process. Off until started: either with the `--scan`
+ * flag (`npm start -- --scan`, which sets LEADSCOUT_AUTO_SCAN=true) or the dashboard's Start button.
+ * The interval is SCAN_INTERVAL_MINUTES (default 15). On serverless hosts, call /api/scan from a
+ * cron job instead.
  */
-export function startScheduler() {
+
+const DEFAULT_MINUTES = 15;
+
+interface SchedulerState {
+  timer: NodeJS.Timeout | null;
+  startedAt: string | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  scanning: boolean;
+}
+
+export interface SchedulerStatus {
+  running: boolean;
+  scanning: boolean;
+  intervalMinutes: number;
+  startedAt: string | null;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+}
+
+// Kept on globalThis so dev-mode reloads don't lose (or duplicate) the timer.
+const globalForScheduler = globalThis as unknown as { leadScoutScheduler?: SchedulerState };
+const state = (globalForScheduler.leadScoutScheduler ??= {
+  timer: null,
+  startedAt: null,
+  nextRunAt: null,
+  lastRunAt: null,
+  scanning: false,
+});
+
+export function scanIntervalMinutes(): number {
   const minutes = Number(process.env.SCAN_INTERVAL_MINUTES);
-  if (!minutes || minutes <= 0 || globalForScheduler.leadScoutScheduler) return;
+  return minutes > 0 ? minutes : DEFAULT_MINUTES;
+}
 
-  const tick = async () => {
-    try {
-      await runScan(); // logs its own progress and summary
-    } catch (err) {
-      console.error("[scan] run failed:", err);
-    }
+async function tick() {
+  if (!state.timer) return; // stopped while waiting
+  state.scanning = true;
+  state.lastRunAt = new Date().toISOString();
+  try {
+    await runScan(); // logs its own progress and summary
+  } catch (err) {
+    console.error("[scan] run failed:", err);
+  } finally {
+    state.scanning = false;
+  }
+  schedule();
+}
+
+/** Waits a full interval after each scan finishes, so long scans never overlap. */
+function schedule() {
+  if (!state.timer) return;
+  const ms = scanIntervalMinutes() * 60 * 1000;
+  state.nextRunAt = new Date(Date.now() + ms).toISOString();
+  state.timer = setTimeout(tick, ms);
+}
+
+export function schedulerStatus(): SchedulerStatus {
+  return {
+    running: state.timer !== null,
+    scanning: state.scanning,
+    intervalMinutes: scanIntervalMinutes(),
+    startedAt: state.startedAt,
+    nextRunAt: state.timer ? state.nextRunAt : null,
+    lastRunAt: state.lastRunAt,
   };
+}
 
-  globalForScheduler.leadScoutScheduler = setInterval(tick, minutes * 60 * 1000);
-  console.log(`[scan] scanning every ${minutes} minute(s)`);
-  setTimeout(tick, 10_000); // first run shortly after startup
+/** Starts repeating scans; the first one begins after `delayMs`. Does nothing if already running. */
+export function startScheduler(delayMs = 0): SchedulerStatus {
+  if (state.timer) return schedulerStatus();
+  state.startedAt = new Date().toISOString();
+  state.nextRunAt = new Date(Date.now() + delayMs).toISOString();
+  state.timer = setTimeout(tick, delayMs);
+  console.log(`[scan] scanning started: every ${scanIntervalMinutes()} minute(s)`);
+  return schedulerStatus();
+}
+
+/** Stops future scans. A scan already in progress finishes. */
+export function stopScheduler(): SchedulerStatus {
+  if (state.timer) {
+    clearTimeout(state.timer);
+    state.timer = null;
+    state.startedAt = null;
+    console.log(`[scan] scanning stopped${state.scanning ? " (the current scan will finish)" : ""}`);
+  }
+  return schedulerStatus();
 }

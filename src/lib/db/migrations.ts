@@ -216,4 +216,15 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       create index channel_seen_posts_seen_at_idx on channel_seen_posts (seen_at);
     `,
   },
+  {
+    id: 8,
+    name: "lead_review",
+    sql: `
+      -- Manual review from the Audit page: was the AI's lead / not-a-lead decision right?
+      -- 'correct' or 'wrong' (a wrong decision is also flipped in is_legitimate). Null = not reviewed.
+      alter table leads add column review text check (review in ('correct', 'wrong'));
+      alter table leads add column reviewed_at text;
+      create index leads_review_idx on leads (review);
+    `,
+  },
 ];

@@ -28,4 +28,5 @@ VOLUME ["/app/data", "/app/facebook-profile"]
 EXPOSE 3000
 
 # xvfb-run gives Chrome a virtual screen; with FACEBOOK_HEADLESS=true it isn't needed but is harmless.
-CMD ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1280x1024x24", "npm", "start"]
+# --scan: a server should resume scanning after a restart. Remove it to start/stop from the dashboard only.
+CMD ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1280x1024x24", "npm", "start", "--", "--scan"]
