@@ -28,11 +28,11 @@ export function serviceCategories(settings: BusinessSettings): string[] {
 const AUTHOR_ROLES = ["seeking_service", "offering_service", "other"] as const;
 const INTENTS = ["hire_now", "asking_recommendations", "considering", "none"] as const;
 
-function systemPrompt(settings: BusinessSettings): string {
+function systemPrompt(settings: BusinessSettings, now: Date): string {
   return `You read social media posts for a local business and answer factual questions about each one.
 
 ${businessContext(settings)}
-Today's date: ${today()}
+Today's date: ${today(now)}
 ${settings.lead_rules ? `\nWhat counts as a lead for this business:\n${settings.lead_rules}\n` : ""}
 Answer each field carefully:
 
@@ -212,7 +212,12 @@ export function scoreLead(
   };
 }
 
-export async function classifyPost(post: RawPost, settings: BusinessSettings): Promise<LeadAnalysis> {
+/** `now` overrides today's date (for evaluating saved posts as of when they were first judged). */
+export async function classifyPost(
+  post: RawPost,
+  settings: BusinessSettings,
+  { now = new Date() }: { now?: Date } = {},
+): Promise<LeadAnalysis> {
   const userContent = [
     `Source: ${post.source}${post.kind === "listing" ? " (job board listing)" : ""}`,
     post.channel && `Posted in: ${post.channel}`,
@@ -225,7 +230,7 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
     .join("\n");
 
   const raw = await generateJson(
-    systemPrompt(settings),
+    systemPrompt(settings, now),
     userContent,
     "lead_analysis",
     responseSchema(settings),
@@ -266,9 +271,20 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
   // The yes/no answer alone is too easy to get wrong (it said yes to casting calls and photographer
   // requests). Require evidence: a quote that is really in the post and really mentions hair or makeup.
   const hairMakeupEvidence = quoteMentionsHairOrMakeup(raw.hair_makeup_quote, post.text, settings);
+  // A provider of something else (a photographer, planner, production) hiring hair/makeup is a
+  // client, not a competitor: the model tends to call them "offering_service" because they mention
+  // their own work. Only an offer of hair or makeup itself makes them a competitor.
+  if (
+    // (A verified hair/makeup quote is itself the request, even if the model left request_quote empty.)
+    facts.author_role === "offering_service" && facts.hiring_for_hair_or_makeup && hairMakeupEvidence &&
+    !quoteMentionsHairOrMakeup(raw.offer_quote, post.text, settings)
+  ) {
+    facts.author_role = "seeking_service";
+    if (facts.intent === "none") facts.intent = "hire_now";
+  }
   const reasons: string[] = [];
   // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
-  if (eventHasPassed(post.text, isoDate, post.postedAt ?? null)) reasons.push("The event date has already passed");
+  if (eventHasPassed(post.text, isoDate, post.postedAt ?? null, now)) reasons.push("The event date has already passed");
   if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
   else if (!facts.hiring_for_hair_or_makeup || !hairMakeupEvidence) {

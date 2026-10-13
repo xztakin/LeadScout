@@ -15,7 +15,9 @@
     "facebook:code": "tsx --env-file-if-exists=.env.local --conditions=react-server scripts/facebook-code.mts",
     "dev:next": "next dev",
     "facebook:groups": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/facebook-groups.mts",
-    "facebook:tier": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/facebook-tier.mts"
+    "facebook:tier": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/facebook-tier.mts",
+    "eval:snapshot": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/eval-snapshot.mts",
+    "eval": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/eval.mts"
   },
   "dependencies": {
     "better-sqlite3": "^13.0.3",

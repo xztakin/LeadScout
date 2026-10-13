@@ -7,6 +7,7 @@ import { ingestPosts } from "@/lib/pipeline/process";
 import { automatedSources, type AutomatedLeadSource, type RawPost } from "@/lib/sources";
 import { postKeys } from "@/lib/dedup";
 import { prefilterReason } from "./prefilter";
+import { linkPostsToLeads, recordPosts, type PostOutcome } from "@/lib/db/posts";
 import { keywordMatcher } from "@/lib/sources/normalize";
 import type { BusinessSettings, Lead, SourceState } from "@/lib/types";
 
@@ -125,11 +126,36 @@ async function scanSource(
     const cutoff = Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
     const recent = posts.filter((post) => !post.postedAt || Date.parse(post.postedAt) >= cutoff);
     // Keyword, request wording, or a question about an occasion (see prefilter.ts); the AI decides.
-    const matched = matcher ? recent.filter((post) => prefilterReason(post.text, matcher) !== null) : recent;
+    const reasons = new Map(recent.map((post) => [post, matcher ? prefilterReason(post.text, matcher) : "no keyword filter"]));
+    const matched = recent.filter((post) => reasons.get(post) !== null);
     const unseen = await filterNewPosts(matched.map((post) => ({ ...post, keys: postKeys(post) })));
     // Oldest first, so if we hit the cap the newer posts are picked up next run.
     const room = capped ? Math.max(0, MAX_ANALYSES_PER_SOURCE - totals.analyzed) : unseen.length;
     const batch = unseen.sort((a, b) => (a.postedAt ?? "").localeCompare(b.postedAt ?? "")).slice(0, room);
+
+    // Keep every post read, not just the ones sent to the AI (the posts table), with what happened to it.
+    {
+      const recentSet = new Set(recent);
+      const unseenIds = new Set(unseen.map((p) => p.externalId));
+      const batchIds = new Set(batch.map((p) => p.externalId));
+      // KEEP_FILTERED_POSTS=false skips posts the keyword filter rejected (they're most of the volume).
+      const keepFiltered = process.env.KEEP_FILTERED_POSTS !== "false";
+      recordPosts(
+        posts.flatMap((post) => {
+          const filterReason = reasons.get(post) ?? null;
+          const outcome: PostOutcome = !recentSet.has(post)
+            ? "too_old"
+            : filterReason === null
+              ? "filtered"
+              : !unseenIds.has(post.externalId)
+                ? "already_analyzed"
+                : batchIds.has(post.externalId)
+                  ? "analyzed"
+                  : "held";
+          return outcome === "filtered" && !keepFiltered ? [] : [{ post, outcome, filterReason }];
+        }),
+      );
+    }
 
     totals.fetched += posts.length;
     totals.recent += recent.length;
@@ -154,7 +180,11 @@ async function scanSource(
       }
     }
 
-    for (const r of await ingestPosts(batch, source.id, settings)) {
+    const results = await ingestPosts(batch, source.id, settings);
+    linkPostsToLeads(
+      results.flatMap((r) => (r.status === "created" ? [{ source: r.lead.source, externalId: r.lead.external_id, leadId: r.lead.id }] : [])),
+    );
+    for (const r of results) {
       if (r.status === "created") {
         const lead = r.lead;
         created.push(lead);

@@ -227,4 +227,41 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       create index leads_review_idx on leads (review);
     `,
   },
+  {
+    id: 9,
+    name: "posts",
+    sql: `
+      -- Every post a scan reads, whether or not the keyword filter sends it to the AI, with what
+      -- happened to it. The leads table holds only the posts the AI analyzed (linked by lead_id).
+      -- outcome: too_old (older than the scan window), filtered (failed the keyword filter),
+      -- analyzed (sent to the AI), already_analyzed (matched an earlier post), held (over the
+      -- per-run cap; picked up next run).
+      create table posts (
+        source          text not null,
+        external_id     text not null,
+        source_channel  text,
+        channel_key     text,
+        url             text,
+        author_name     text,
+        post_text       text not null,
+        posted_at       text,
+        post_kind       text not null default 'post',
+        outcome         text not null check (outcome in ('too_old', 'filtered', 'analyzed', 'already_analyzed', 'held')),
+        filter_reason   text,
+        lead_id         text,
+        first_seen_at   text not null default ${NOW},
+        last_seen_at    text not null default ${NOW},
+        primary key (source, external_id)
+      );
+      create index posts_first_seen_idx on posts (first_seen_at);
+      create index posts_outcome_idx on posts (outcome);
+      create index posts_lead_idx on posts (lead_id);
+      -- Posts analyzed before this table existed. (Ones the filter dropped weren't kept.)
+      insert or ignore into posts (source, external_id, source_channel, url, author_name, post_text, posted_at,
+                                   post_kind, outcome, lead_id, first_seen_at, last_seen_at)
+        select source, external_id, source_channel, url, author_name, post_text, posted_at,
+               post_kind, 'analyzed', id, created_at, created_at
+        from leads;
+    `,
+  },
 ];

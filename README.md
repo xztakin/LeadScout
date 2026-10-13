@@ -197,6 +197,24 @@ The AI doesn't pick the score. It answers factual questions about each post: the
 
 Providers advertising their own services, posts with no request (advice, opinions, product questions), and requests outside the service area (unless they ask for someone to travel) are not leads and score at most 15. Distances come from a built-in table of Utah places (`src/lib/geo/places.ts`), not the AI's guess. Each lead's "why" shows the breakdown. `scripts/lead-scoring.test.mts` checks real-world examples against the configured model.
 
+### Evaluation set
+
+Posts you've checked on the **Audit** page become a test set for future changes to the classifier, prompt or model:
+
+```bash
+npm run eval:snapshot                # freeze the database's current labels into data/eval/lead-eval.json
+npm run eval:snapshot -- --relabel   # after more Audit corrections: update labels of posts already in the set
+npm run eval                         # re-classify every post and report accuracy, precision, recall and each mistake
+npm run eval -- --sample 100         # quicker: every lead plus the same 100 non-leads each time
+```
+
+- **What it measures:** "AI" is the classifier alone. "Pipeline" also counts leads the keyword filter would drop before the AI sees them.
+- **Comparing runs:** each run is saved in `data/eval/runs/`, and the report lists which posts were fixed or newly wrong since the previous run.
+- **Stable results:**
+  - Each post is judged as of the day it was first analyzed, so "the event has already passed" doesn't drift as time goes by.
+  - The business settings saved with the set are used unless you pass `--current-settings`.
+- **Privacy:** the set contains real posts, so like the database it stays out of git.
+
 ## Configuration
 
 Everything about the business lives in the `business_settings` table and is editable on the Settings page. Nothing about a specific business is hard-coded.
@@ -326,11 +344,12 @@ The database is a local file that only the server process reads. The app has no 
 | Command | |
 | --- | --- |
 | `npm run dev` | Dev server, plus Ollama (stopped together) |
-| `npm run build` / `npm start` | Production build / serve, plus Ollama (stopped together) |
+| `npm run build` / `npm start` | Production build / serve, plus Ollama (stopped together); add `-- --scan` to start the scanning bot too |
 | `npm run check:llm` | Run sample posts through the configured AI model (needs Ollama running: start the app, or `ollama serve`) |
 | `npm run facebook:login` | Log in to Facebook for the opt-in browser source |
 | `npm run facebook:groups` | List the groups the Facebook account has joined, with URLs (`-- --save` adds them to Settings) |
 | `npm run facebook:tier` | List groups with their scan tier; `-- <url> hot\|warm\|cold\|auto` pins or unpins one |
 | `npm run facebook:code` | Show the current two-factor code from `FACEBOOK_TOTP_SECRET` (to check it matches your app) |
+| `npm run eval:snapshot` / `npm run eval` | Save Audit labels as a test set / measure the classifier against it (see [Evaluation set](#evaluation-set)) |
 | `npm run lint` / `npm run typecheck` | Checks |
 | `npm run db:reset` | Delete the local database (re-created with defaults on next start) |

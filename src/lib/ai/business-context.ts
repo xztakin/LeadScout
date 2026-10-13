@@ -16,6 +16,6 @@ export function businessContext(settings: BusinessSettings): string {
     .join("\n");
 }
 
-export function today(): string {
-  return new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD
+export function today(now = new Date()): string {
+  return now.toLocaleDateString("en-CA"); // YYYY-MM-DD
 }

@@ -38,6 +38,14 @@ export function pruneOldRows(database: Database.Database): { leads: number; seen
     .run(daysAgo(Math.max(SEEN_POSTS_DAYS, days))).changes;
   // Lead history behind scan tiers (channel_leads) is kept longer than leads themselves.
   database.prepare("delete from channel_leads where found_at < ?").run(daysAgo(180));
+  // Every post read (the posts table) is kept as long as leads (POST_RETENTION_DAYS to change;
+  // 0 keeps everything); posts whose lead still exists are kept with it.
+  const postDays = Number(process.env.POST_RETENTION_DAYS ?? days);
+  if (Number.isFinite(postDays) && postDays > 0) {
+    database
+      .prepare("delete from posts where last_seen_at < ? and (lead_id is null or lead_id not in (select id from leads))")
+      .run(daysAgo(postDays));
+  }
   // "Already read" markers for scans only need to cover recent posts.
   database.prepare("delete from channel_seen_posts where seen_at < ?").run(daysAgo(30));
   if (leads || seen) console.log(`[db] retention: deleted ${leads} old lead(s), ${seen} old seen-post key(s)`);
