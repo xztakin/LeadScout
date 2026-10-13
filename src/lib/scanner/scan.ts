@@ -36,17 +36,20 @@ export interface SourceScanSummary {
   notified: number;
 }
 
-let running: Promise<SourceScanSummary[]> | null = null;
+// Kept on globalThis: Next.js loads this module separately for the startup scheduler
+// (instrumentation) and for each API route, and a module-level variable would let a scan started
+// from the dashboard run alongside the scheduler's, both opening the same Facebook profile.
+const globalForScan = globalThis as unknown as { leadScoutScanRunning?: Promise<SourceScanSummary[]> | null };
 
 /**
  * Runs every configured automated source once: fetch → keyword filter → analyze/score/respond
  * → store → notify. Concurrent calls share the in-flight run.
  */
 export function runScan(): Promise<SourceScanSummary[]> {
-  running ??= scanAll().finally(() => {
-    running = null;
+  globalForScan.leadScoutScanRunning ??= scanAll().finally(() => {
+    globalForScan.leadScoutScanRunning = null;
   });
-  return running;
+  return globalForScan.leadScoutScanRunning;
 }
 
 async function scanAll(): Promise<SourceScanSummary[]> {
