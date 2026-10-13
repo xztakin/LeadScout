@@ -37,6 +37,8 @@ Answer each field carefully:
 
 - request_quote: copy the exact words where the author asks to find, hire, or get recommendations for a provider (e.g. "needs someone who can do zombie SFX makeup", "ISO hair stylist", "any recommendations?"), or null if there are none. Asking for opinions or advice ("should I wear contacts or glasses?") is not a request for a provider.
 - offer_quote: copy the exact words where the author advertises THEIR OWN services, openings, prices or booking (e.g. "I only have two dates left", "DM me to book", "I'm offering affordable bridal makeup"), or null if there are none. Telling readers who are "still looking for an artist" to contact the author is an offer. In a gig or job posting, "send me your portfolio" or "DM me" is part of the request, not an offer.
+- hiring_for_hair_or_makeup: answer directly: is the author hiring, or looking to hire or get recommendations for, someone to do hair or makeup (for themselves, others, or a production)? True for "need a makeup artist for my wedding", "ISO hair stylist", "production needs a key MUA". False for providers advertising their own hair or makeup services, questions about products, prices, or opinions, and requests for other vendors (photographer, florist, dress shop, DJ) even if makeup is mentioned.
+- already_has_provider: true if the author says they already have or have booked a provider for this need and isn't looking for another one (e.g. "I have makeup done by a local MUA I always go to", asking what to pay their artist). False if their provider cancelled or they want a different one.
 - author_role: who wrote the post and why.
   "seeking_service": the author (or someone they speak for) wants to hire or find a provider, e.g. a bride asking for hair and makeup recommendations, "ISO hair stylist for my wedding", a production or photographer posting a paid gig for an artist.
   "offering_service": the author is a provider promoting THEIR OWN services, availability, openings, discounts or portfolio, even when the post addresses people who are "still looking" for an artist. Examples: "Brides! I only have two dates left, message me to book", "Booking 2027 now, DM for rates", "I'm a new makeup artist in Orem offering affordable bridal makeup", vendor shout-outs and giveaways.
@@ -65,6 +67,8 @@ function responseSchema(settings: BusinessSettings) {
     required: [
       "request_quote",
       "offer_quote",
+      "hiring_for_hair_or_makeup",
+      "already_has_provider",
       "author_role",
       "intent",
       "summary",
@@ -85,6 +89,8 @@ function responseSchema(settings: BusinessSettings) {
     properties: {
       request_quote: nullableString,
       offer_quote: nullableString,
+      hiring_for_hair_or_makeup: { type: "boolean" },
+      already_has_provider: { type: "boolean" },
       author_role: { type: "string", enum: [...AUTHOR_ROLES] },
       intent: { type: "string", enum: [...INTENTS] },
       summary: { type: "string" },
@@ -108,6 +114,8 @@ function responseSchema(settings: BusinessSettings) {
 const analysisSchema = z.object({
   request_quote: z.string().nullable().catch(null),
   offer_quote: z.string().nullable().catch(null),
+  hiring_for_hair_or_makeup: z.boolean().catch(false),
+  already_has_provider: z.boolean().catch(false),
   author_role: z.enum(AUTHOR_ROLES).catch("other"),
   intent: z.enum(INTENTS).catch("none"),
   summary: z.string(),
@@ -154,7 +162,8 @@ export function scoreLead(
   const category = facts.service_category.toLowerCase();
   const serviceText = [facts.service_category, facts.service_detail, facts.event_type].filter(Boolean).join(" ");
   const bonus = BONUS_SERVICES.find((b) => b.pattern.test(serviceText));
-  const service = /bridal|wedding/.test(category) || bonus ? 25 : category === GENERAL_SERVICE.toLowerCase() ? 15 : category === OTHER_SERVICE.toLowerCase() ? 5 : 20;
+  const bridal = /bridal|wedding|bride/i.test(serviceText);
+  const service = bridal || bonus ? 25 : category === GENERAL_SERVICE.toLowerCase() ? 15 : category === OTHER_SERVICE.toLowerCase() ? 5 : 20;
 
   let location: number;
   if (locationTier === "priority") location = 20;
@@ -195,10 +204,13 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
   // Anchor the model's judgment in the quotes it extracted (small models misread who's asking):
   // asking for someone without advertising → seeking; no request at all → no intent to hire.
   const hasOffer = Boolean(raw.offer_quote?.trim());
-  // Fallback when the model quoted nothing at all: plain request wording in the post.
-  const hasRequest =
-    Boolean(raw.request_quote?.trim()) ||
-    (!hasOffer && /\b(looking for|need(s|ed)?|iso|in search of|anyone know|recommend(ation)?s?|seeking|hiring)\b/i.test(post.text));
+  // Fallback when the model quoted nothing at all: explicit request wording in the post. Never
+  // "don't need …" (e.g. "I don't need a trial"), which is the opposite of a request.
+  const quotedRequest = Boolean(raw.request_quote?.trim());
+  const requestWording =
+    /\b(looking for|in search of|iso|anyone know|any recommendations|recommendations? for|recommend (a|an|someone)|hiring)\b/i.test(post.text) ||
+    /(?<!\b(?:don'?t|dont|do not|not|no)\s+)\bneeds?\s+(a|an|someone|somebody)\b/i.test(post.text);
+  const hasRequest = quotedRequest || (!hasOffer && requestWording);
   const facts: Facts = { ...raw };
   if (hasRequest && !hasOffer) facts.author_role = "seeking_service";
   if (hasOffer && !hasRequest) facts.author_role = "offering_service";
@@ -225,6 +237,8 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
   if (eventHasPassed(post.text, isoDate, post.postedAt ?? null)) reasons.push("The event date has already passed");
   if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
+  else if (!facts.hiring_for_hair_or_makeup) reasons.push("Not hiring anyone for hair or makeup");
+  else if (facts.already_has_provider && !quotedRequest) reasons.push("Already has a provider; not looking for another");
   else if (facts.intent === "none") reasons.push("No request to hire anyone");
   else if (!facts.is_legitimate) reasons.push("Not a fit for this business");
   if (locationTier === "outside" && !facts.open_to_travel) reasons.push("Outside the service area");
@@ -255,6 +269,11 @@ export async function classifyPost(post: RawPost, settings: BusinessSettings): P
       .filter(Boolean)
       .join(" "),
     // Kept in the stored analysis for reference.
-    ...{ author_role: facts.author_role, intent: facts.intent, open_to_travel: facts.open_to_travel },
+    ...{
+      author_role: facts.author_role,
+      intent: facts.intent,
+      hiring_for_hair_or_makeup: facts.hiring_for_hair_or_makeup,
+      open_to_travel: facts.open_to_travel,
+    },
   } as LeadAnalysis;
 }

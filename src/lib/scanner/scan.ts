@@ -6,6 +6,7 @@ import { listFacebookGroupSkips } from "@/lib/db/facebook-group-skips";
 import { ingestPosts } from "@/lib/pipeline/process";
 import { automatedSources, type AutomatedLeadSource, type RawPost } from "@/lib/sources";
 import { postKeys } from "@/lib/dedup";
+import { prefilterReason } from "./prefilter";
 import { keywordMatcher } from "@/lib/sources/normalize";
 import type { BusinessSettings, Lead, SourceState } from "@/lib/types";
 
@@ -116,13 +117,18 @@ async function scanSource(
   const errors: string[] = [];
   let queue: Promise<void> = Promise.resolve();
 
-  const processBatch = async (posts: RawPost[]) => {
+  // `capped`: whether MAX_ANALYSES_PER_SOURCE applies. Streamed posts (Facebook groups) aren't
+  // capped: the reader remembers every post it reads and stops at them next time, so a post held
+  // back by the cap would never be analyzed. Its volume is already limited by the keyword filter
+  // and by stopping at posts read in earlier scans.
+  const processBatch = async (posts: RawPost[], capped: boolean) => {
     const cutoff = Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
     const recent = posts.filter((post) => !post.postedAt || Date.parse(post.postedAt) >= cutoff);
-    const matched = matcher ? recent.filter((post) => matcher.test(post.text)) : recent;
+    // Keyword, request wording, or a question about an occasion (see prefilter.ts); the AI decides.
+    const matched = matcher ? recent.filter((post) => prefilterReason(post.text, matcher) !== null) : recent;
     const unseen = await filterNewPosts(matched.map((post) => ({ ...post, keys: postKeys(post) })));
     // Oldest first, so if we hit the cap the newer posts are picked up next run.
-    const room = Math.max(0, MAX_ANALYSES_PER_SOURCE - totals.analyzed);
+    const room = capped ? Math.max(0, MAX_ANALYSES_PER_SOURCE - totals.analyzed) : unseen.length;
     const batch = unseen.sort((a, b) => (a.postedAt ?? "").localeCompare(b.postedAt ?? "")).slice(0, room);
 
     totals.fetched += posts.length;
@@ -140,7 +146,7 @@ async function scanSource(
         const reason = !recentSet.has(post)
           ? `too old (${post.postedAt?.slice(0, 10)})`
           : !matchedSet.has(post)
-            ? "no keyword"
+            ? "no keyword, request wording, or question"
             : !unseenKeys.has(`${post.source}|${post.externalId}`)
               ? "seen before"
               : null;
@@ -166,13 +172,15 @@ async function scanSource(
     }
   };
 
-  const emit = (posts: RawPost[]) => {
+  const enqueue = (posts: RawPost[], capped: boolean) => {
     if (posts.length === 0) return;
-    queue = queue.then(() => processBatch(posts)).catch((err) => {
+    queue = queue.then(() => processBatch(posts, capped)).catch((err) => {
       errors.push(err instanceof Error ? err.message : String(err));
       log(source.id, `  ERROR processing posts: ${errors.at(-1)}`);
     });
   };
+
+  const emit = (posts: RawPost[]) => enqueue(posts, false);
 
   try {
     let result: Awaited<ReturnType<AutomatedLeadSource["scan"]>>;
@@ -182,7 +190,7 @@ async function scanSource(
       // Finish analyzing whatever was already read, even if the source then failed.
       await queue;
     }
-    emit(result.posts);
+    enqueue(result.posts, true);
     await queue;
 
     log(source.id, `fetched ${totals.fetched} post(s) in ${seconds(started)}`);
@@ -190,7 +198,7 @@ async function scanSource(
     log(
       source.id,
       `${totals.fetched} fetched → ${totals.recent} from the last ${MAX_AGE_DAYS} days → ` +
-        `${totals.matched} ${matcher ? "mention a keyword" : "(no keyword filter)"} → ${totals.unseen} not seen before → ` +
+        `${totals.matched} ${matcher ? "pass the keyword/request filter" : "(no keyword filter)"} → ${totals.unseen} not seen before → ` +
         `analyzed ${totals.analyzed}${totals.queued ? ` (cap ${MAX_ANALYSES_PER_SOURCE}; ${totals.queued} wait for the next run)` : ""}`,
     );
     if (totals.fetched === 0) {

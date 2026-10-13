@@ -8,11 +8,14 @@
 // - Each child runs in its own process group, so shutdown also reaches their subprocesses
 //   (Next.js workers, Ollama model runners).
 // - Also stops if the process that started it (npm) exits without passing a signal on.
-// - A small watchdog process cleans up even if this launcher is killed with SIGKILL.
+// - If Ollama stops unexpectedly it's restarted (up to 5 times in 10 minutes) instead of
+//   shutting the app down.
+// - A small watchdog process cleans up even if this launcher is killed with SIGKILL; it tracks
+//   the current children through data/.leadscout-processes-<pid>, so restarted ones are covered too.
 // - Set OLLAMA_MANAGED=false to skip all of this and just run Next.js.
 
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, openSync } from "node:fs";
+import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,7 +25,16 @@ const STOP_GRACE_MS = 5000;
 // --- watchdog mode: `run.mjs __watchdog <launcherPid> <pgid>...` --------------------------------
 if (process.argv[2] === "__watchdog") {
   const launcherPid = Number(process.argv[3]);
-  const groups = process.argv.slice(4).map(Number);
+  const processFile = process.argv[4];
+  // The launcher rewrites this file whenever its children change (e.g. Ollama restarted).
+  const currentGroups = () => {
+    try {
+      return JSON.parse(readFileSync(processFile, "utf8")).map(Number);
+    } catch {
+      return [];
+    }
+  };
+  let groups = currentGroups();
   const alive = (pid) => {
     try {
       process.kill(pid, 0);
@@ -32,11 +44,17 @@ if (process.argv[2] === "__watchdog") {
     }
   };
   setInterval(() => {
-    if (alive(launcherPid)) return;
-    // Launcher died without cleaning up: stop everything it started.
+    if (alive(launcherPid)) {
+      groups = currentGroups();
+      return;
+    }
+    // Launcher died without cleaning up: stop everything it started. Re-read the list first, in
+    // case it changed (e.g. Ollama restarted) since the last tick; a killed launcher leaves the file.
+    groups = [...new Set([...groups, ...currentGroups()])];
     for (const pgid of groups) signalGroup(pgid, "SIGTERM");
     setTimeout(() => {
       for (const pgid of groups) signalGroup(pgid, "SIGKILL");
+      rmSync(processFile, { force: true });
       process.exit(0);
     }, STOP_GRACE_MS);
   }, 1000);
@@ -95,6 +113,15 @@ async function main() {
   }
 
   const children = []; // { name, pgid }
+  const processFile = path.join(process.cwd(), "data", `.leadscout-processes-${process.pid}`);
+  const saveProcesses = () => {
+    try {
+      mkdirSync(path.dirname(processFile), { recursive: true });
+      writeFileSync(processFile, JSON.stringify(children.map((c) => c.pgid)));
+    } catch {
+      // the watchdog falls back to whatever it read last
+    }
+  };
   let shuttingDown = false;
   let watchdog = null;
 
@@ -114,6 +141,7 @@ async function main() {
       }
     }
     if (watchdog) signalGroup(watchdog.pid, "SIGKILL");
+    rmSync(processFile, { force: true });
     process.exit(code);
   };
 
@@ -131,12 +159,22 @@ async function main() {
     }
   }, 1000).unref();
 
-  const startChild = (name, command, args, options) => {
+  // onUnexpectedExit: what to do if the process exits while the app is running (default: shut down).
+  const startChild = (name, command, args, options, onUnexpectedExit) => {
     const child = spawn(command, args, { ...options, detached: true });
-    children.push({ name, pgid: child.pid });
+    const entry = { name, pgid: child.pid };
+    children.push(entry);
+    saveProcesses();
     child.on("exit", (code, signal) => {
       if (shuttingDown) return;
-      log(`${name} exited (${signal ?? `code ${code}`}); shutting down`);
+      const reason = signal ?? `code ${code}`;
+      if (onUnexpectedExit) {
+        children.splice(children.indexOf(entry), 1);
+        saveProcesses();
+        onUnexpectedExit(reason, code);
+        return;
+      }
+      log(`${name} exited (${reason}); shutting down`);
       shutdown(code ?? 1);
     });
     child.on("error", (err) => {
@@ -159,10 +197,31 @@ async function main() {
       mkdirSync(logDir, { recursive: true });
       const logFile = openSync(path.join(logDir, "ollama.log"), "a");
       log(`starting Ollama on ${ollama.host} (log: data/ollama.log)`);
-      startChild("Ollama", "ollama", ["serve"], {
-        stdio: ["ignore", logFile, logFile],
-        env: { ...process.env, OLLAMA_HOST: ollama.host },
-      });
+      // If Ollama stops while the app runs (crash, or something else stopped it), start it again
+      // instead of taking the app down. Give up after 5 restarts in 10 minutes.
+      const restarts = [];
+      const startOllama = () =>
+        startChild(
+          "Ollama",
+          "ollama",
+          ["serve"],
+          { stdio: ["ignore", logFile, logFile], env: { ...process.env, OLLAMA_HOST: ollama.host } },
+          (reason) => {
+            const now = Date.now();
+            restarts.push(now);
+            while (restarts.length && restarts[0] < now - 10 * 60 * 1000) restarts.shift();
+            if (restarts.length > 5) {
+              log(`Ollama keeps stopping (${reason}); shutting down. See data/ollama.log`);
+              shutdown(1);
+              return;
+            }
+            log(`Ollama stopped unexpectedly (${reason}); restarting it`);
+            setTimeout(() => {
+              if (!shuttingDown) startOllama();
+            }, 2000);
+          },
+        );
+      startOllama();
 
       const deadline = Date.now() + 30_000;
       while (!(await ollamaUp(ollama.origin))) {
@@ -200,7 +259,8 @@ async function main() {
   startChild("Next.js", process.execPath, [nextBin, mode, ...nextArgs], { stdio: ["ignore", "inherit", "inherit"] });
 
   // --- watchdog -----------------------------------------------------------------------------
-  watchdog = spawn(process.execPath, [SELF, "__watchdog", String(process.pid), ...children.map((c) => String(c.pgid))], {
+  saveProcesses();
+  watchdog = spawn(process.execPath, [SELF, "__watchdog", String(process.pid), processFile], {
     detached: true,
     stdio: "ignore",
   });

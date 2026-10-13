@@ -2,20 +2,26 @@
 // posts unload when scrolled past, timestamps are scrambled and only readable from a hover
 // tooltip, post links resolve on hover, Q&A answers are nested, and the sidebar traps the wheel.
 // Run: npx tsx --conditions=react-server --tsconfig tsconfig.json scripts/facebook-feed.test.mts
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { chromium } from "playwright";
 import { readGroup } from "@/lib/sources/facebook-groups";
 
 const H = 3600e3, D = 24 * H;
 const now = Date.now();
 const fmt = (t: number) => new Date(t).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).replace(/, (\d+:\d+)/, " at $1");
-const posts = [
+// readGroup remembers which posts it read; keep that out of the real database.
+process.env.DATABASE_PATH = path.join(mkdtempSync(path.join(tmpdir(), "leadscout-feed-test-")), "test.db");
+
+const basePosts = [
   { a: "Lydia Moffitt", t: now - 0.5 * H, x: "Brides! I only have TWO dates left for 2027 bridal hair and makeup, message me!" },
   { a: "Bella Marie", t: now - 1.5 * H, x: "Hi everyone! I'm looking for budget friendly hair and makeup artists for my wedding on May 20th, 2027, in Richfield, Utah! I'm hoping to find someone who can do hair and makeup for me and my bridal party. Does anyone have recommendations for artists in the area or anyone willing to travel to Richfield? I'd love to see their work and get pricing information!" },
   ...Array.from({ length: 16 }, (_, i) => ({ a: `Vendor ${i}`, t: now - (3 + i * 14) * H, x: `Post ${i}: local wedding vendor announcement number ${i} with plenty of words` })),
   ...Array.from({ length: 8 }, (_, i) => ({ a: `Old ${i}`, t: now - (8 + i) * D, x: `Old post ${i}: someone sold a dress, nothing to see here at all` })),
 ];
 const scramble = (s: string) => s.split("").map((c) => c + "͏").join("");
-const html = `<!doctype html><html><head><title>(20+) Utah Weddings | Facebook</title><style>
+const page_ = (posts: typeof basePosts) => `<!doctype html><html><head><title>(20+) Utah Weddings | Facebook</title><style>
 body{margin:0} #nav{position:fixed;left:0;top:0;width:300px;height:100vh;overflow-y:auto;overscroll-behavior:contain}
 #main{margin-left:320px;width:700px} .slot{min-height:500px} #tip{position:fixed;bottom:0;right:0;pointer-events:none}
 </style></head><body><div id="nav">${"<div style='height:40px'>x</div>".repeat(80)}</div>
@@ -49,14 +55,29 @@ addEventListener("scroll", () => {
 });
 </script></body></html>`;
 
-const browser = await chromium.launch(); const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-const page = await context.newPage();
-await context.route("**/*", (r) => new URL(r.request().url()).hostname === "www.facebook.com" ? r.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : r.abort());
-const out = await readGroup(page, "https://www.facebook.com/groups/569970016490615");
+async function scan(label: string, posts: typeof basePosts) {
+  const browser = await chromium.launch(); const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const html = page_(posts);
+  await context.route("**/*", (r) => new URL(r.request().url()).hostname === "www.facebook.com" ? r.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : r.abort());
+  console.log(`\n=== ${label}`);
+  const out = await readGroup(page, "https://www.facebook.com/groups/569970016490615");
+  await browser.close();
+  return out;
+}
+
+const out = await scan("first scan", basePosts);
 const bella = out.find((p) => p.authorName === "Bella Marie");
-console.log(`\nreturned ${out.length} posts (want 14: Lydia, Bella and vendors 0-11; the rest are over 7 days old)`);
+console.log(`returned ${out.length} posts (want 14: Lydia, Bella and vendors 0-11; the rest are over 7 days old)`);
 console.log("Bella found:", !!bella, "| full text (See more expanded):", bella?.text.includes("pricing information"), "| answer leaked:", bella?.text.includes("Messaged"));
-console.log("Bella link:", bella?.url, "| time:", bella?.postedAt);
-console.log("authors:", out.map((p) => p.authorName).join(", "));
 console.log("all have real times:", out.every((p) => p.postedAt), "| all have post links:", out.every((p) => p.url?.includes("/posts/")));
-await browser.close();
+
+const again = await scan("second scan, nothing new", basePosts);
+console.log(`returned ${again.length} posts (want 0: stops at posts read in the first scan)`);
+
+const fresh = [
+  { a: "New Bride", t: now - 0.1 * H, x: "Just got engaged! Looking for a hair and makeup artist for my June 2027 wedding in Lehi" },
+  { a: "New Cosplayer", t: now - 0.2 * H, x: "Anyone do cosplay makeup? Need a Jinx look for FanX next month" },
+];
+const third = await scan("third scan, 2 new posts on top", [...fresh, ...basePosts]);
+console.log(`returned ${third.length} posts (want 2): ${third.map((p) => p.authorName).join(", ")}`);

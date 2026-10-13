@@ -25,6 +25,10 @@ const cases: [string, boolean, string][] = [
   ["cosplay: costume question", false, "What wig brand do you guys use for cosplay? Mine always tangles"],
   ["film: feature, no date", true, "Indie feature film shooting in Salt Lake this winter needs a key makeup artist. Paid, union rates. Send your resume!"],
   ["past date: Grantsville 10/10/26", false, "Anyone who can do my hair for my friends wedding this Saturday 10/10/26 in grantsville Utah let me know!"],
+  ["reddit: already has MUA, asks about pay", false, "MUA for low key wedding\n\nHi there,\nWe are planning a very low key, registry office wedding. No bridesmaids, just us. I have make up done by a local MUA who I go to for any occasion I need. Now, my question. I dont need a trial, I dont need her on the day, I will go to the salon in the morning like I always do. She quoted me her full bridal rate. Is that fair, or should I just pay her normal event price? What would you pay?"],
+  ["MUA cancelled, needs replacement", true, "Our makeup artist just cancelled on us!! Wedding is Nov 21 in Orem, need someone for me and 3 bridesmaids. Please help!"],
+  ["other vendor: florist (mentions makeup)", false, "Hi!! I'm looking for an affordable wedding florist for my April 2027 wedding in Provo! My makeup and hair are booked, just need flowers now, let me know!"],
+  ["other vendor: photographer", false, "ISO wedding photographer for June 2027 in Lehi, budget around $2000. Hair and makeup are already handled!"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

@@ -1,3 +1,4 @@
+import { phraseMatcher, type PhraseMatcher } from "@/lib/scanner/fuzzy";
 import { createHash } from "node:crypto";
 
 /**
@@ -72,13 +73,13 @@ export function unwrapRedirect(raw: string): string {
   return raw;
 }
 
-/** Builds a case-insensitive whole-word matcher for any of the keywords, or null if there are none. */
-export function keywordMatcher(keywords: string[]): RegExp | null {
-  const parts = keywords
-    .map((k) => k.trim())
-    .filter(Boolean)
-    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/[\s-]+/g, "[\\s-]*"));
-  return parts.length ? new RegExp(`(^|[^\\p{L}\\p{N}])(${parts.join("|")})(?=$|[^\\p{L}\\p{N}])`, "iu") : null;
+/**
+ * Case-insensitive, typo-tolerant matcher for the keyword list (see scanner/fuzzy.ts): "makup",
+ * "MAKE-UP", "makeupartist" and "Hairstylest" all match. Null if there are no keywords.
+ */
+export function keywordMatcher(keywords: string[]): PhraseMatcher | null {
+  const terms = keywords.map((k) => k.trim()).filter(Boolean);
+  return terms.length ? phraseMatcher(terms) : null;
 }
 
 /** Strips HTML tags and decodes common entities. */

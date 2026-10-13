@@ -200,4 +200,20 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: 7,
+    name: "channel_seen_posts",
+    sql: `
+      -- Every post read in a channel (e.g. a Facebook group), analyzed or not, so the next scan
+      -- can stop once it reaches posts it has already read. Pruned after 30 days.
+      create table channel_seen_posts (
+        source       text not null,
+        channel_key  text not null,
+        post_key     text not null,
+        seen_at      text not null default ${NOW},
+        primary key (source, channel_key, post_key)
+      );
+      create index channel_seen_posts_seen_at_idx on channel_seen_posts (seen_at);
+    `,
+  },
 ];

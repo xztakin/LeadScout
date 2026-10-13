@@ -49,12 +49,17 @@ export function todayIso(now = new Date()): string {
 
 /**
  * True if the event is clearly in the past: every explicit date in the post is before today, or
- * (with no explicit dates) the model's resolved event date is before today.
+ * (with no explicit dates) the model's resolved date is before today but not before the post was
+ * written (an earlier one is a mis-resolution, e.g. "in March" read as last March).
  */
 export function eventHasPassed(text: string, modelIso: string | null, postedAt: string | null, now = new Date()): boolean {
   const today = todayIso(now);
   const reference = postedAt ? new Date(postedAt) : now;
   const found = explicitDates(text, Number.isNaN(reference.getTime()) ? now : reference);
   if (found.length > 0) return found.every((d) => d < today);
-  return modelIso !== null && modelIso < today;
+  // No explicit date: use the model's resolved date, but only if it's on/after the day the post
+  // was written. A request can't be for an event before it was posted, so an earlier date means
+  // the model resolved something like "in March" to last March; ignore it rather than drop a lead.
+  if (modelIso === null || modelIso >= today || !postedAt || Number.isNaN(reference.getTime())) return false;
+  return modelIso >= todayIso(reference);
 }

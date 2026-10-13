@@ -102,3 +102,23 @@ export function setChannelTier(source: string, channelKey: string, tier: "hot" |
       .run(source, channelKey);
   })();
 }
+
+/** Keys of posts already read in a channel (any earlier scan in the last 30 days). */
+export function seenPostKeys(source: string, channelKey: string): Set<string> {
+  const rows = db()
+    .prepare("select post_key from channel_seen_posts where source = ? and channel_key = ?")
+    .all(source, channelKey) as { post_key: string }[];
+  return new Set(rows.map((r) => r.post_key));
+}
+
+/** Remembers posts read in a channel (refreshing the time on ones seen again). */
+export function rememberSeenPosts(source: string, channelKey: string, postKeys: string[]): void {
+  const database = db();
+  const upsert = database.prepare(
+    `insert into channel_seen_posts (source, channel_key, post_key) values (?, ?, ?)
+     on conflict (source, channel_key, post_key) do update set seen_at = excluded.seen_at`,
+  );
+  database.transaction(() => {
+    for (const key of new Set(postKeys)) upsert.run(source, channelKey, key);
+  })();
+}

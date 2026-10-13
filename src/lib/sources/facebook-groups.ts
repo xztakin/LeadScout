@@ -4,7 +4,7 @@ import type { BrowserContext, Locator, Page } from "playwright";
 import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { ensureLoggedIn, facebookCredentials, FacebookSessionError, fbLog, facebookVerificationRequired, markFacebookVerificationRequired } from "./facebook-auth";
 import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "./facebook-browser";
-import { recordChannelScan } from "@/lib/db/channel-stats";
+import { recordChannelScan, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
 import { facebookBaseMinutes, rankChannels } from "@/lib/scanner/group-tiers";
 import { facebookGroupId } from "./facebook-group-id";
 import { firstPostTime } from "./facebook-time";
@@ -198,9 +198,17 @@ export async function readGroup(page: Page, groupUrl: string, onPost?: (post: Ra
   };
   // Hand each recent post over as soon as it's read, so a lead is analyzed and alerted on while
   // the rest of the group (and the other groups) are still being read.
-  const read = await readFeed(page, feed, cutoff, (post) => {
-    if (onPost && (!post.postedAt || post.postedAt.getTime() >= cutoff)) onPost(toRaw(post));
-  });
+  const groupKey = facebookGroupId(groupUrl);
+  const read = await readFeed(
+    page,
+    feed,
+    cutoff,
+    (post) => {
+      if (onPost && (!post.postedAt || post.postedAt.getTime() >= cutoff)) onPost(toRaw(post));
+    },
+    seenPostKeys("facebook", groupKey),
+  );
+  rememberSeenPosts("facebook", groupKey, read.readKeys);
   const extracted = read.posts;
   fbLog(`  stopped after ${read.scrolls} scroll(s): ${read.reason}`);
 
@@ -234,6 +242,11 @@ async function scrollFeed(page: Page, feed: Locator) {
   if (after === before) await page.evaluate((dy) => window.scrollBy(0, dy), step);
 }
 
+/** Stable key for "already read" checks: the post's opening text, normalized (available before hovering). */
+function seenKeyOf(fingerprint: string): string {
+  return fingerprint.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
 interface CollectedPost extends ExtractedPost {
   postedAt: Date | null;
 }
@@ -254,7 +267,10 @@ async function readFeed(
   feed: Locator,
   cutoff: number,
   onPost?: (post: CollectedPost) => void,
-): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string }> {
+  seenBefore: Set<string> = new Set(),
+): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string; readKeys: string[] }> {
+  const readKeys: string[] = [];
+  let seenInARow = 0;
   const posts: CollectedPost[] = [];
   const processed = new Set<string>();
   // Feed slots already handled (read, or still empty after one retry). Facebook appends slots and
@@ -279,7 +295,10 @@ async function readFeed(
       const readFingerprint = () =>
         item
           .evaluate((el) => {
+            // Only posts count (they have a message body or a post container); feed controls like
+            // "Sort group feed by: New posts" don't, and must not count toward "already read".
             const message = el.querySelector('[data-ad-preview="message"], [data-ad-rendering-role="story_message"]');
+            if (!message && !el.querySelector('[role="article"]')) return "";
             return ((message as HTMLElement | null)?.innerText ?? (el as HTMLElement).innerText ?? "").trim().slice(0, 200);
           })
           .catch(() => "");
@@ -292,6 +311,18 @@ async function readFeed(
       handledSlots.add(i);
       if (fingerprint.length < 10 || processed.has(fingerprint)) continue;
       processed.add(fingerprint);
+
+      // Stop once we reach posts an earlier scan already read: the feed is newest-first, so
+      // everything below them was read too. Three in a row, so one old pinned post doesn't stop it.
+      const key = seenKeyOf(fingerprint);
+      readKeys.push(key);
+      if (seenBefore.has(key)) {
+        if (++seenInARow >= 3) {
+          return { posts, scrolls: scroll, reason: `reached posts read in an earlier scan (${posts.length} new)`, readKeys };
+        }
+        continue;
+      }
+      seenInARow = 0;
 
       // Expand a truncated post (check first; clicking a missing button would wait for it).
       const seeMore = item.locator('div[role="button"]').filter({ hasText: /^See more$/ }).first();
@@ -362,13 +393,14 @@ async function readFeed(
             posts,
             scrolls: scroll,
             reason: `reached posts from ${postedAt.toLocaleDateString()}, older than ${lookbackDays()} day(s)`,
+            readKeys,
           };
         }
       }
     }
 
     if (processed.size === before) {
-      if (++stalls >= 3) return { posts, scrolls: scroll, reason: `no more posts loading (${posts.length} read)` };
+      if (++stalls >= 3) return { posts, scrolls: scroll, reason: `no more posts loading (${posts.length} read)`, readKeys };
     } else {
       stalls = 0;
     }
@@ -378,6 +410,7 @@ async function readFeed(
   }
   return {
     posts,
+    readKeys,
     scrolls: maxScrolls(),
     reason:
       timesRead > 0

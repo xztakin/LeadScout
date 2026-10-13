@@ -40,7 +40,7 @@ Nothing to set up. LeadScout uses a local SQLite file, `data/leadscout.db` (chan
 brew install ollama        # or download from ollama.com
 ```
 
-That's it: with no `OPENAI_API_KEY` set, `npm run dev` / `npm start` start Ollama for you, download the model on first run (~8 GB), and stop Ollama again when the app closes (Ctrl+C, closing the terminal, or a crash), leaving no background processes. Ollama's output goes to `data/ollama.log`. If an Ollama is already running (e.g. `brew services start ollama`), LeadScout uses it and leaves it running. Set `OLLAMA_MANAGED=false` to never start one. Analyzing a post takes about 10–20 seconds on an Apple Silicon Mac. To try a different model, set `LLM_MODEL` (e.g. `gemma3:27b` writes noticeably better replies if you have 32 GB+ of RAM). Any server with an OpenAI-compatible API works too, such as LM Studio: set `LLM_PROVIDER=openai-compatible` and `LLM_BASE_URL`.
+That's it: with no `OPENAI_API_KEY` set, `npm run dev` / `npm start` start Ollama for you, download the model on first run (~8 GB), and stop Ollama again when the app closes (Ctrl+C, closing the terminal, or a crash), leaving no background processes. If Ollama itself stops while the app is running, it's restarted automatically (up to 5 times in 10 minutes) instead of taking the app down. Ollama's output goes to `data/ollama.log`. If an Ollama is already running (e.g. `brew services start ollama`), LeadScout uses it and leaves it running. Set `OLLAMA_MANAGED=false` to never start one. Analyzing a post takes about 10–20 seconds on an Apple Silicon Mac. To try a different model, set `LLM_MODEL` (e.g. `gemma3:27b` writes noticeably better replies if you have 32 GB+ of RAM). Any server with an OpenAI-compatible API works too, such as LM Studio: set `LLM_PROVIDER=openai-compatible` and `LLM_BASE_URL`.
 
 **OpenAI:** set `OPENAI_API_KEY` (and optionally `LLM_MODEL`, default `gpt-5.4-mini`). Replies are more polished than with small local models.
 
@@ -154,6 +154,7 @@ Every scan (scheduled or **Scan now**) explains itself in the terminal running t
 
 - **skipped:** the source isn't set up; the line says what's missing.
 - **FAILED:** the source broke; the line says why. For Facebook, the `[facebook]` lines above it show which page it was on (login, security check, group).
+- **The keyword filter** leans toward recall (an extra AI call is cheaper than a missed lead). A post goes to the AI if it mentions a keyword (Settings → Keywords: makeup, hair, MUA, glam...), uses request wording ("looking for", "anyone know", "ISO", "need someone"...), or mentions an occasion (wedding, prom, photoshoot, film, cosplay...) and asks a question. Matching ignores capitalization, punctuation, spacing and accents ("Make-Up", "makeupartist", "quinceñera") and tolerates typos: 1 for words of 5-7 letters, 2 for 8+ ("makup", "hairstylest", "reccomendations"); words of 4 letters or fewer must match exactly so "fair" isn't "hair". `SCAN_PREFILTER=off` sends every recent post to the AI. `scripts/keyword-filter.test.mts` checks examples.
 - **The funnel line** shows where posts dropped off: nothing fetched (source problem), nothing recent, no keyword matches (check **Keywords** in Settings), or all seen before (normal on repeat scans).
 - Set `SCAN_DEBUG=true` to also list every skipped post and the reason.
 
