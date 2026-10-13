@@ -161,7 +161,7 @@ export function SettingsForm({ initial }: { initial: BusinessSettings }) {
             <label className={label} htmlFor="reddit_subreddits">Subreddits (one per line)</label>
             <textarea className={`${input} min-h-32`} placeholder="Utah" {...field("reddit_subreddits")} />
             <p className="mt-1 text-xs text-stone-500">
-              Public RSS feeds work without a Reddit account. Start with weddingplanning, Weddingsunder10k, and local Utah communities.
+              Public RSS feeds work without a Reddit account. Local communities (r/Utah, r/SaltLakeCity, r/Provo…) work best: national wedding subreddits are mostly advice from people outside your area.
             </p>
           </div>
           <div>

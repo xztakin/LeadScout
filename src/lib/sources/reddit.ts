@@ -8,6 +8,7 @@ import { parseFeed } from "./rss";
  */
 
 const MAX_AGE_DAYS = 7;
+const SUBREDDITS_PER_REQUEST = 10;
 const hasApiCredentials = () => Boolean(process.env.REDDIT_CLIENT_ID && process.env.REDDIT_CLIENT_SECRET);
 
 let token: { value: string; expiresAt: number } | null = null;
@@ -59,28 +60,28 @@ export const redditSource: AutomatedLeadSource = {
     return settings.reddit_subreddits.length > 0 ? null : "Add subreddits on the Settings page.";
   },
 
-  async scan({ settings, cursor }) {
+  async scan({ settings }) {
     const auth = hasApiCredentials() ? await accessToken() : null;
     const cutoff = Date.now() / 1000 - MAX_AGE_DAYS * 24 * 60 * 60;
     const posts: RawPost[] = [];
     const warnings: string[] = [];
     let successfulFeeds = 0;
-    const savedNext = !auth && cursor && typeof cursor === "object" && "publicNextSubreddit" in cursor
-      ? cursor.publicNextSubreddit
-      : null;
-    const start = typeof savedNext === "string" ? Math.max(0, settings.reddit_subreddits.indexOf(savedNext)) : 0;
-    const subreddits = [...settings.reddit_subreddits.slice(start), ...settings.reddit_subreddits.slice(0, start)];
-    let publicNextSubreddit = settings.reddit_subreddits[0] ?? null;
-    console.log(`[reddit] reading ${auth ? "OAuth API" : "public RSS feeds (no account)"}`);
+    const names = settings.reddit_subreddits.map((s) => s.replace(/^\/?r\//i, "").trim()).filter(Boolean);
+    // Reddit serves several subreddits as one combined feed (r/a+b+c), so a whole list costs one
+    // request instead of one each: one-per-subreddit got rate-limited (HTTP 429) after 2-3 feeds,
+    // so the rest of the list was rarely read.
+    const chunks: string[][] = [];
+    for (let i = 0; i < names.length; i += SUBREDDITS_PER_REQUEST) chunks.push(names.slice(i, i + SUBREDDITS_PER_REQUEST));
+    console.log(`[reddit] reading ${auth ? "OAuth API" : "public RSS feeds (no account)"}: r/${names.join(", r/")}`);
 
-    // One request per subreddit so a private/banned one doesn't break the rest.
-    for (const [index, subreddit] of subreddits.entries()) {
-      const name = subreddit.replace(/^\/?r\//i, "").trim();
+    for (const [index, chunk] of chunks.entries()) {
+      const label = `r/${chunk.join("+")}`;
+      const path = chunk.map(encodeURIComponent).join("+");
       if (!auth && index > 0) await new Promise((resolve) => setTimeout(resolve, 2000));
       try {
         const url = auth
-          ? `https://oauth.reddit.com/r/${encodeURIComponent(name)}/new?limit=100&raw_json=1`
-          : `https://www.reddit.com/r/${encodeURIComponent(name)}/new/.rss?limit=100`;
+          ? `https://oauth.reddit.com/r/${path}/new?limit=100&raw_json=1`
+          : `https://www.reddit.com/r/${path}/new/.rss?limit=100`;
         const res = await fetch(url, {
           headers: auth
             ? { Authorization: `Bearer ${auth}`, "User-Agent": userAgent() }
@@ -88,8 +89,7 @@ export const redditSource: AutomatedLeadSource = {
           signal: AbortSignal.timeout(15000),
         });
         if (res.status === 429) {
-          publicNextSubreddit = subreddits[(index + 1) % subreddits.length];
-          const message = `r/${name}: Reddit rate-limited this scan (HTTP 429); stopped requesting feeds. Try again later.`;
+          const message = `${label}: Reddit rate-limited this scan (HTTP 429); stopped requesting feeds. Try again later.`;
           console.log(`[reddit] ${message}`);
           warnings.push(message);
           break;
@@ -102,18 +102,19 @@ export const redditSource: AutomatedLeadSource = {
           const recent = items.filter((post) => post.postedAt && Date.parse(post.postedAt) / 1000 >= cutoff);
           posts.push(...recent.map((post) => {
             const id = post.url?.match(/\/comments\/([a-z0-9]+)(?:\/|$)/i)?.[1];
-            return { ...post, source: "reddit", channel: `r/${name}`, externalId: id ? `t3_${id}` : post.externalId };
+            // A combined feed mixes subreddits; each post's link says which one it's from.
+            const subreddit = post.url?.match(/\/r\/([^/]+)\//i)?.[1];
+            return { ...post, source: "reddit", channel: subreddit ? `r/${subreddit}` : label, externalId: id ? `t3_${id}` : post.externalId };
           }));
           successfulFeeds++;
-          console.log(`[reddit] r/${name}: ${items.length} public feed post(s), ${recent.length} from the last ${MAX_AGE_DAYS} days`);
+          console.log(`[reddit] ${label}: ${items.length} public feed post(s), ${recent.length} from the last ${MAX_AGE_DAYS} days`);
           continue;
         }
         const body = (await res.json()) as { data: { children: { data: RedditPost }[] } };
         successfulFeeds++;
         const recent = body.data.children.filter(({ data: p }) => p.created_utc >= cutoff && !p.removed_by_category);
-        console.log(`[reddit] r/${name}: ${body.data.children.length} new post(s), ${recent.length} from the last ${MAX_AGE_DAYS} days`);
-        for (const { data: post } of body.data.children) {
-          if (post.created_utc < cutoff || post.removed_by_category) continue;
+        console.log(`[reddit] ${label}: ${body.data.children.length} new post(s), ${recent.length} from the last ${MAX_AGE_DAYS} days`);
+        for (const { data: post } of recent) {
           posts.push({
             source: "reddit",
             externalId: post.name,
@@ -125,13 +126,13 @@ export const redditSource: AutomatedLeadSource = {
           });
         }
       } catch (err) {
-        console.log(`[reddit] r/${name}: FAILED ${err instanceof Error ? err.message : String(err)}`);
-        warnings.push(`r/${name}: ${err instanceof Error ? err.message : String(err)}`);
+        console.log(`[reddit] ${label}: FAILED ${err instanceof Error ? err.message : String(err)}`);
+        warnings.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
     if (successfulFeeds === 0 && warnings.length > 0) {
       throw new Error(warnings.join("; "));
     }
-    return { posts, warnings, ...(!auth ? { cursor: { publicNextSubreddit } } : {}) };
+    return { posts, warnings };
   },
 };

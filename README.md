@@ -138,7 +138,7 @@ Set `FACEBOOK_EMAIL_CODES_ENABLED=true` to also retrieve Facebook login codes fr
 
 ### Reddit
 
-Reads public subreddit RSS feeds without a Reddit account or API keys. Configure names under **Settings → Subreddits**. Defaults include r/weddingplanning, r/Weddingsunder10k, r/wedding, and local communities r/Utah, r/SaltLakeCity, r/Provo, r/utahcounty, r/BYU, and r/UVU. Bridal communities cover many locations; the lead classifier scores location against your service area.
+Reads public subreddit RSS feeds without a Reddit account or API keys. Configure names under **Settings → Subreddits**. Defaults are local communities: r/Utah, r/SaltLakeCity, r/Provo, r/utahcounty, r/ogden, r/StGeorge, r/BYU, r/UVU and r/uofu. National wedding subreddits (r/weddingplanning and the like) produced no leads in testing: almost all posts are general advice from people outside the service area. All subreddits are read in one combined request, which stays clear of Reddit's rate limit.
 
 Reads up to 100 newest posts per community and keeps posts from the past seven days. Your keywords, lead rules, and duplicate checks still apply. Checks run at most every 30 minutes with two seconds between public-feed requests. Reddit can block feeds or rate-limit them: HTTP 429 stops further requests for that scan, and the dashboard shows the problem. Any posts already fetched remain available for analysis.
 

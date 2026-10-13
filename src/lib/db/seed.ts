@@ -76,7 +76,8 @@ export const seedSettings = {
     "💋",
   ],
   rss_feeds: [],
-  reddit_subreddits: ["weddingplanning", "Weddingsunder10k", "wedding", "Utah", "SaltLakeCity", "Provo", "utahcounty", "BYU", "UVU"],
+  // Local communities only: national wedding subreddits were mostly advice from people far away.
+  reddit_subreddits: ["Utah", "SaltLakeCity", "Provo", "utahcounty", "ogden", "StGeorge", "BYU", "UVU", "uofu"],
   job_search_terms: ["makeup artist", "hair and makeup", "special effects makeup", "hair stylist"],
   job_search_location: "Utah",
   facebook_groups: [],
