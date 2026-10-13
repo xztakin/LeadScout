@@ -154,15 +154,6 @@ If you already have approved OAuth API credentials, configuring both keys below 
 
 Reddit may require you to accept its Developer Terms or request API access for new apps.
 
-### Job boards (Adzuna)
-
-Searches Adzuna's job listings (which aggregate many job boards) for each **job search term** in Settings, in the **job board location** (seeded: "makeup artist", "hair and makeup", "special effects makeup" in Utah). Listings get an inquiry message instead of a comment reply.
-
-1. Register at https://developer.adzuna.com for a free app ID and key.
-2. In `.env.local`: `ADZUNA_APP_ID`, `ADZUNA_APP_KEY`.
-
-Which listings count as leads is controlled by **What counts as a lead** in Settings. The seed counts freelance, contract, and gig work from productions, photographers, theaters, brands, and events, plus staff positions only on film/TV/video productions; salon, spa, and retail jobs are excluded.
-
 ### Google Alerts / RSS
 
 Any RSS or Atom feed. For Google Alerts: at https://www.google.com/alerts create an alert (e.g. `"makeup artist" (Provo OR Lehi OR "American Fork" OR "Salt Lake")`), open **Show options → Deliver to: RSS feed**, then copy the feed URL into **RSS feeds** in Settings. Google mostly indexes public pages, so this catches public posts, forums, and listings rather than Facebook group posts.
@@ -180,7 +171,7 @@ Every scan (scheduled or **Scan now**) explains itself in the terminal running t
 [scan] facebook-groups: 31 fetched → 31 from the last 14 days → 4 mention a keyword → 3 not seen before → analyzing 3
 [scan] facebook-groups:   LEAD [91] Bridal & wedding · Lehi · notified | "Bride needs makeup for 4 bridesmaids on June 14..."
 [scan] facebook-groups:   not a lead [12] Other · Orem | "MUA advertising fall bookings"
-[scan] done in 74.2s: 1 new lead(s), 1 notification(s) | ran: facebook-groups | failed: none | skipped: reddit, adzuna
+[scan] done in 74.2s: 1 new lead(s), 1 notification(s) | ran: facebook-groups | failed: none | skipped: reddit
 ```
 
 - **skipped:** the source isn't set up; the line says what's missing.
@@ -295,7 +286,6 @@ src/
       facebook-manual.ts  Pasted Facebook posts
       facebook-groups.ts  Opt-in: Facebook groups via a logged-in browser (Playwright)
       reddit.ts           Reddit official API
-      adzuna.ts           Adzuna jobs API
       rss.ts              RSS/Atom feeds (Google Alerts)
       normalize.ts        URL normalization, redirect unwrapping, hashing, keyword matching
     scanner/

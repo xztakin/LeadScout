@@ -6,7 +6,7 @@ import type { BusinessSettings, PostKind } from "@/lib/types";
  * sees this shape.
  */
 export interface RawPost {
-  /** Platform the post lives on, e.g. "facebook", "reddit", "adzuna", "web". */
+  /** Platform the post lives on, e.g. "facebook", "reddit", "web". */
   source: string;
   /** Stable identifier within the source, used for duplicate detection (post id or normalized URL). */
   externalId: string;

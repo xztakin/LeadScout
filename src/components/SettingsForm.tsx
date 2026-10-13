@@ -164,14 +164,6 @@ export function SettingsForm({ initial }: { initial: BusinessSettings }) {
               Public RSS feeds work without a Reddit account. Local communities (r/Utah, r/SaltLakeCity, r/Provo…) work best: national wedding subreddits are mostly advice from people outside your area.
             </p>
           </div>
-          <div>
-            <label className={label} htmlFor="job_search_terms">Job board searches (one per line)</label>
-            <textarea className={`${input} min-h-24`} placeholder="makeup artist" {...field("job_search_terms")} />
-          </div>
-          <div>
-            <label className={label} htmlFor="job_search_location">Job board location</label>
-            <input className={input} placeholder="Utah" {...field("job_search_location")} />
-          </div>
         </div>
         <div>
           <label className={label} htmlFor="rss_feeds">RSS feeds (one URL per line)</label>

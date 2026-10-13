@@ -472,6 +472,19 @@ export function extractItem(item: Element): ExtractedPost | null {
         .map((el) => (el as HTMLElement).innerText.trim());
       text = blocks.sort((a, b) => b.length - a.length)[0] ?? "";
     }
+    // A shared post (or link) shows its content in a link preview below the message; without it a
+    // share is often just a link. Add the preview's title and text, skipping ids and other non-text.
+    // (No named helper functions in here: this runs in the browser, where a bundler's wrappers don't exist.)
+    const shared = ["title", "description"]
+      .map(
+        (role) =>
+          Array.from(item.querySelectorAll(`[data-ad-rendering-role="${role}"]`))
+            .filter((el) => !replyRoots.some((root) => root.contains(el)))
+            .map((el) => (el as HTMLElement).innerText.trim())
+            .find((t) => t.length > 0 && /\s/.test(t)) ?? "",
+      )
+      .filter((t) => t && !text.includes(t));
+    if (shared.length) text = `${text}\n\n[Shared post] ${shared.join("\n")}`.trim();
     if (text.length < 10) return null;
 
     const author =

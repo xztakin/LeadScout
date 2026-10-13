@@ -11,14 +11,14 @@ import type { AutomatedLeadSource, ManualLeadSource } from "./types";
 const manualSources: ManualLeadSource<never>[] = [facebookManualSource];
 
 export async function automatedSources(): Promise<AutomatedLeadSource[]> {
-  const [{ rssSource }, { redditSource }, { adzunaSource }, { facebookGroupsSource }, { facebookEmailSource }] = await Promise.all([
+  const [{ rssSource }, { redditSource }, { facebookGroupsSource }, { facebookEmailSource }, { utahFilmSource }] = await Promise.all([
     import("./rss"),
     import("./reddit"),
-    import("./adzuna"),
     import("./facebook-groups"),
     import("./facebook-email"),
+    import("./utah-film"),
   ]);
-  return [facebookEmailSource, facebookGroupsSource, redditSource, rssSource, adzunaSource];
+  return [facebookEmailSource, facebookGroupsSource, redditSource, rssSource, utahFilmSource];
 }
 
 export function getManualSource(id: string): ManualLeadSource<unknown> | undefined {
