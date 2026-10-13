@@ -1,0 +1,4 @@
+# HTTPS for LeadScout. Set DOMAIN (e.g. leads.kissedbykenzie.com) and point its DNS at the server.
+{$DOMAIN} {
+	reverse_proxy app:3000
+}

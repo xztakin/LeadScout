@@ -49,6 +49,10 @@ next-env.d.ts
 # Facebook browser login (session cookies)
 /.facebook-profile/
 /.facebook-profile-nextdrawlabs/
+/facebook-profile/
 
 # local database
 /data/
+
+# server deployment secrets
+.env.production

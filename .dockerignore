@@ -1,0 +1,11 @@
+node_modules
+.next
+data
+.facebook-profile*
+facebook-profile
+.env*
+!.env.example
+.git
+.claude
+*.log
+tsconfig.tsbuildinfo

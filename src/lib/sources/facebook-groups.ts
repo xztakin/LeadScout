@@ -4,6 +4,7 @@ import type { BrowserContext, Locator, Page } from "playwright";
 import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { ensureLoggedIn, facebookCredentials, FacebookSessionError, fbLog, facebookVerificationRequired, markFacebookVerificationRequired } from "./facebook-auth";
 import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "./facebook-browser";
+import { scrollFacebookFeed, pauseToRead } from "./facebook-scroll";
 import { recordChannelScan, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
 import { facebookBaseMinutes, rankChannels } from "@/lib/scanner/group-tiers";
 import { facebookGroupId } from "./facebook-group-id";
@@ -30,6 +31,8 @@ const intervalMinutes = facebookBaseMinutes;
 const lookbackDays = () => Math.max(1, Number(process.env.FACEBOOK_LOOKBACK_DAYS || 7));
 /** Safety cap on scrolls per group, for very busy groups or when post times can't be read. */
 const maxScrolls = () => Math.min(100, Math.max(1, Number(process.env.FACEBOOK_MAX_SCROLLS || 50)));
+/** How many groups to read at once (separate tabs, same login). More is faster but busier-looking. */
+const groupConcurrency = () => Math.min(4, Math.max(1, Number(process.env.FACEBOOK_GROUP_CONCURRENCY || 2)));
 const groupDelayMs = () => Math.max(5, Number(process.env.FACEBOOK_GROUP_DELAY_SECONDS || 5)) * 1000;
 
 interface ExtractedPost {
@@ -94,39 +97,57 @@ export const facebookGroupsSource: AutomatedLeadSource = {
     const posts: RawPost[] = [];
     const warnings: string[] = [];
     try {
-      const page = context.pages()[0] ?? (await context.newPage());
-      await ensureLoggedIn(context, page, facebookProfileDir());
+      const firstPage = context.pages()[0] ?? (await context.newPage());
+      await ensureLoggedIn(context, firstPage, facebookProfileDir());
+
+      // Read several groups at once (FACEBOOK_GROUP_CONCURRENCY tabs sharing the login). Workers
+      // take the next due group, best-first. A login wall or checkpoint stops every worker.
       const total = due.length;
-      for (const [i, { url: groupUrl, tier }] of due.entries()) {
-        if (i > 0) {
-          fbLog(`waiting ${groupDelayMs() / 1000}s before the next group`);
-          await page.waitForTimeout(groupDelayMs());
-        }
-        fbLog(`group ${i + 1}/${total} [${tier}]: ${groupUrl}`);
-        try {
-          // With emit, each post goes to the scanner the moment it's read (instant alerts).
-          const groupPosts = await readGroup(page, groupUrl, emit ? (post) => emit([post]) : undefined);
-          posts.push(...groupPosts);
-          recordChannelScan("facebook", facebookGroupId(groupUrl), groupPosts[0]?.channel ?? null, groupPosts.length);
-          const withLinks = groupPosts.filter((p) => !p.externalId.startsWith("fbtext:")).length;
-          fbLog(`  read ${groupPosts.length} post(s) (${withLinks} with a direct link)`);
-        } catch (err) {
-          // A login wall or checkpoint means stop entirely rather than keep hitting Facebook.
-          if (err instanceof FacebookSessionError) {
-            markFacebookVerificationRequired(facebookProfileDir());
-            fbLog(`  stopped: ${err.message}`);
-            if (posts.length > 0) {
-              warnings.push(`Browser scan stopped for Facebook verification; kept ${posts.length} posts already read. Remaining groups were not scanned. Run npm run facebook:login to resume.`);
-              break;
+      const workers = Math.min(groupConcurrency(), total);
+      if (workers > 1) fbLog(`reading ${workers} groups at a time`);
+      let next = 0;
+      let sessionError: FacebookSessionError | null = null;
+
+      const worker = async (page: Page) => {
+        let first = true;
+        while (!sessionError && next < total) {
+          const index = next++;
+          const { url: groupUrl, tier } = due[index];
+          if (!first) await page.waitForTimeout(groupDelayMs());
+          first = false;
+          if (sessionError) return;
+          const label = `${index + 1}/${total}`;
+          fbLog(`group ${label} [${tier}]: ${groupUrl}`);
+          try {
+            // With emit, each post goes to the scanner the moment it's read (instant alerts).
+            const groupPosts = await readGroup(page, groupUrl, emit ? (post) => emit([post]) : undefined, workers > 1 ? label : undefined);
+            posts.push(...groupPosts);
+            recordChannelScan("facebook", facebookGroupId(groupUrl), groupPosts[0]?.channel ?? null, groupPosts.length);
+            const withLinks = groupPosts.filter((p) => !p.externalId.startsWith("fbtext:")).length;
+            fbLog(`  [${label}] read ${groupPosts.length} post(s) (${withLinks} with a direct link)`);
+          } catch (err) {
+            // A login wall or checkpoint means stop entirely rather than keep hitting Facebook.
+            if (err instanceof FacebookSessionError) {
+              sessionError ??= err;
+              fbLog(`  [${label}] stopped: ${err.message}`);
+              return;
             }
-            throw err;
+            const message = err instanceof Error ? err.message : String(err);
+            // Count the attempt so a broken group waits for its next slot instead of retrying every run.
+            recordChannelScan("facebook", facebookGroupId(groupUrl), null, 0);
+            fbLog(`  [${label}] problem: ${message}`);
+            warnings.push(`${groupUrl}: ${message}`);
           }
-          const message = err instanceof Error ? err.message : String(err);
-          // Count the attempt so a broken group waits for its next slot instead of retrying every run.
-          recordChannelScan("facebook", facebookGroupId(groupUrl), null, 0);
-          fbLog(`  problem: ${message}`);
-          warnings.push(`${groupUrl}: ${message}`);
         }
+      };
+
+      const pages = [firstPage, ...(await Promise.all(Array.from({ length: workers - 1 }, () => context.newPage())))];
+      await Promise.all(pages.map(worker));
+
+      if (sessionError) {
+        markFacebookVerificationRequired(facebookProfileDir());
+        if (posts.length === 0) throw sessionError;
+        warnings.push(`Browser scan stopped for Facebook verification; kept ${posts.length} posts already read. Remaining groups were not scanned. Run npm run facebook:login to resume.`);
       }
     } catch (err) {
       if (err instanceof FacebookSessionError) markFacebookVerificationRequired(facebookProfileDir());
@@ -155,10 +176,17 @@ function assertLoggedIn(page: Page) {
   }
 }
 
-export async function readGroup(page: Page, groupUrl: string, onPost?: (post: RawPost) => void): Promise<RawPost[]> {
+export async function readGroup(
+  page: Page,
+  groupUrl: string,
+  onPost?: (post: RawPost) => void,
+  label?: string,
+): Promise<RawPost[]> {
+  // With groups read in parallel, prefix each line with the group so the log stays readable.
+  const log = (message: string) => fbLog(label ? `  [${label}] ${message.trimStart()}` : message);
   const { base, slug } = groupBaseUrl(groupUrl);
   await page.goto(`${base}?sorting_setting=CHRONOLOGICAL`, { waitUntil: "domcontentloaded", timeout: 45_000 });
-  fbLog(`  opened ${new URL(page.url()).pathname} ("${(await page.title().catch(() => "")).slice(0, 60)}")`);
+  log(`  opened ${new URL(page.url()).pathname} ("${(await page.title().catch(() => "")).slice(0, 60)}")`);
   assertLoggedIn(page);
   if (await page.locator('input[name="email"]').count()) {
     throw new FacebookSessionError("Facebook is showing a login form. Run `npm run facebook:login`.");
@@ -174,7 +202,7 @@ export async function readGroup(page: Page, groupUrl: string, onPost?: (post: Ra
 
   const days = lookbackDays();
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
-  fbLog(`  feed found in "${groupName}"; reading posts until they're over ${days} day(s) old (max ${maxScrolls()} scrolls)`);
+  log(`  feed found in "${groupName}"; reading posts until they're over ${days} day(s) old (max ${maxScrolls()} scrolls)`);
   const toRaw = (post: CollectedPost): RawPost => {
     let url: string | null = null;
     if (post.permalink) {
@@ -203,6 +231,7 @@ export async function readGroup(page: Page, groupUrl: string, onPost?: (post: Ra
     page,
     feed,
     cutoff,
+    log,
     (post) => {
       if (onPost && (!post.postedAt || post.postedAt.getTime() >= cutoff)) onPost(toRaw(post));
     },
@@ -210,36 +239,17 @@ export async function readGroup(page: Page, groupUrl: string, onPost?: (post: Ra
   );
   rememberSeenPosts("facebook", groupKey, read.readKeys);
   const extracted = read.posts;
-  fbLog(`  stopped after ${read.scrolls} scroll(s): ${read.reason}`);
+  log(`  stopped after ${read.scrolls} scroll(s): ${read.reason}`);
 
   // Drop posts we know are older than the lookback window; keep ones whose time couldn't be read.
   const recent = extracted.filter((post) => !post.postedAt || post.postedAt.getTime() >= cutoff);
   const undated = extracted.filter((post) => !post.postedAt).length;
-  fbLog(
+  log(
     `  ${extracted.length} post(s) read; ${recent.length} within ${days} day(s)` +
       (undated ? ` (${undated} with no readable time, kept)` : ""),
   );
 
   return recent.map(toRaw);
-}
-
-/**
- * Scrolls the page down about one screen so Facebook loads more posts. Small steps matter:
- * Facebook unloads posts that move far off screen, so a big jump can skip posts that loaded and
- * unloaded before they were read. A mouse wheel event scrolls whatever is under the mouse, and the
- * mouse starts over Facebook's separately scrolling sidebar, so point at the feed first; if the
- * wheel still didn't move the page, scroll the window directly.
- */
-async function scrollFeed(page: Page, feed: Locator) {
-  const [width, height, before] = await page.evaluate(() => [window.innerWidth, window.innerHeight, window.scrollY]);
-  const box = await feed.boundingBox().catch(() => null);
-  const x = box ? Math.min(Math.max(box.x + box.width / 2, 0), width - 1) : width / 2;
-  const step = Math.round(height * 0.9);
-  await page.mouse.move(x, height / 2);
-  await page.mouse.wheel(0, step);
-  await page.waitForTimeout(300);
-  const after = await page.evaluate(() => window.scrollY);
-  if (after === before) await page.evaluate((dy) => window.scrollBy(0, dy), step);
 }
 
 /** Stable key for "already read" checks: the post's opening text, normalized (available before hovering). */
@@ -266,6 +276,7 @@ async function readFeed(
   page: Page,
   feed: Locator,
   cutoff: number,
+  log: (message: string) => void,
   onPost?: (post: CollectedPost) => void,
   seenBefore: Set<string> = new Set(),
 ): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string; readKeys: string[] }> {
@@ -383,7 +394,7 @@ async function readFeed(
       posts.push({ ...extracted, postedAt });
       onPost?.({ ...extracted, postedAt });
       if (posts.length % 10 === 0) {
-        fbLog(`    ${posts.length} posts read so far${postedAt ? ` (latest from ${postedAt.toLocaleString()})` : ""}`);
+        log(`    ${posts.length} posts read so far${postedAt ? ` (latest from ${postedAt.toLocaleString()})` : ""}`);
       }
 
       if (postedAt) {
@@ -405,8 +416,8 @@ async function readFeed(
       stalls = 0;
     }
     if (scroll === maxScrolls()) break;
-    await scrollFeed(page, feed);
-    await page.waitForTimeout(2000);
+    await scrollFacebookFeed(page, feed);
+    await pauseToRead(page);
   }
   return {
     posts,

@@ -81,3 +81,27 @@ const fresh = [
 ];
 const third = await scan("third scan, 2 new posts on top", [...fresh, ...basePosts]);
 console.log(`returned ${third.length} posts (want 2): ${third.map((p) => p.authorName).join(", ")}`);
+
+// --- Parallel: three different groups read at once in tabs of one browser (as the scanner does).
+{
+  const groupPosts = (tag: string) =>
+    Array.from({ length: 10 }, (_, i) => ({ a: `${tag} member ${i}`, t: now - (2 + i * 20) * H, x: `${tag} post ${i}: looking for a makeup artist for an event` }));
+  const groups = { "111111111111111": groupPosts("Alpha"), "222222222222222": groupPosts("Bravo"), "333333333333333": groupPosts("Charlie") };
+  const browser = await chromium.launch(); const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  await context.route("**/*", (r) => {
+    const url = new URL(r.request().url());
+    const id = url.pathname.match(/\/groups\/(\d+)/)?.[1] as keyof typeof groups | undefined;
+    return url.hostname === "www.facebook.com" && id && groups[id] ? r.fulfill({ contentType: "text/html; charset=utf-8", body: page_(groups[id]) }) : r.abort();
+  });
+  console.log("\n=== parallel: 3 groups at once");
+  const t0 = Date.now();
+  const results = await Promise.all(Object.keys(groups).map(async (id, i) => {
+    const tab = await context.newPage();
+    return readGroup(tab, `https://www.facebook.com/groups/${id}`, undefined, `${i + 1}/3`);
+  }));
+  await browser.close();
+  const [alpha, bravo, charlie] = results;
+  const clean = (list: typeof alpha, tag: string) => list.every((p) => p.authorName?.startsWith(tag) && p.postedAt && p.url?.includes("/posts/"));
+  console.log(`returned ${alpha.length}/${bravo.length}/${charlie.length} posts (want 9 each: 2h to ~6.8 days old) in ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+  console.log(`no mix-ups between tabs, all with times and links: ${clean(alpha, "Alpha") && clean(bravo, "Bravo") && clean(charlie, "Charlie")}`);
+}

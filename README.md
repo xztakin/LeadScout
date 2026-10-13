@@ -94,6 +94,8 @@ To override the ranking for a group, pin it: `npm run facebook:tier -- <group ur
 
 Each run scans the due groups best-first, so the most productive groups are read before anything can interrupt a run. The scan log lists every group's tier and when it's next due, and **Analytics → Facebook groups** shows the same as a table.
 
+Scrolling uses three to five short wheel movements per pass, covering 65–90% of a screen, followed by a varied 1.5–2.8 second reading pause. The pointer moves into the feed before scrolling, and a smooth window scroll is used if wheel events do not move the page. Smaller passes keep virtualized posts available for reading. Group discovery uses the same behavior and stops if scrolling stalls.
+
 Login, group discovery, and scans use installed Google Chrome in a visible window with the same dedicated account profile. Playwright [supports the Chrome channel](https://playwright.dev/docs/browsers#google-chrome--microsoft-edge), but using it does not guarantee Facebook will accept an automated session. Set `FACEBOOK_BROWSER_CHANNEL=chromium` to use Playwright's Chromium instead, or `FACEBOOK_HEADLESS=true` to opt into headless scans.
 
 If Facebook asks for a login or security check, browser scanning pauses until you run `npm run facebook:login` and complete verification in the window. Successful manual login clears the pause. Posts read before a mid-scan checkpoint are still processed, and the dashboard explains that remaining groups were not scanned. The email backup runs separately during the pause. Posts with no detectable link are still saved, with the group as their link. This source needs the app running on your own machine (not serverless hosting).
@@ -306,6 +308,10 @@ Prefer sources whose terms allow automated access.
 ### Adding a notification provider
 
 Implement `Notifier` (`id` + `send(notification)`) in `src/lib/notifications/providers.ts` and add a case for it in `enabledNotifiers()` in `src/lib/notifications/index.ts`.
+
+## Deploying to a server
+
+See [DEPLOY.md](DEPLOY.md): Docker Compose with the app (Chrome runs on a virtual screen), Ollama, and optional HTTPS via Caddy.
 
 ## Security
 

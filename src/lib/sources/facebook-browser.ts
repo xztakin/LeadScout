@@ -18,7 +18,15 @@ export function openFacebookBrowser(profileDir: string, headless = facebookHeadl
   return chromium.launchPersistentContext(profileDir, {
     channel, headless, viewport: headless ? { width: 1280, height: 900 } : null, locale: "en-US",
     // Playwright passes --no-sandbox by default. Keep Chrome's sandbox on: this browser holds a
-    // logged-in session and loads pages we don't control, and macOS supports the sandbox fine.
-    chromiumSandbox: true,
+    // logged-in session and loads pages we don't control. Inside a Docker container (where Chrome's
+    // sandbox can't start as root) set FACEBOOK_BROWSER_SANDBOX=false; the container isolates it.
+    chromiumSandbox: process.env.FACEBOOK_BROWSER_SANDBOX !== "false",
+    // Groups are read in several tabs at once; don't let Chrome throttle the ones in the
+    // background, or their feeds stop loading as they scroll.
+    args: [
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+    ],
   });
 }

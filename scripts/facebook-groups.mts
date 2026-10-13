@@ -7,6 +7,7 @@
 import type { BrowserContext, Page } from "playwright";
 import { fbLog, waitForManualLogin } from "@/lib/sources/facebook-auth";
 import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "@/lib/sources/facebook-browser";
+import { scrollFacebookFeed, pauseToRead } from "@/lib/sources/facebook-scroll";
 
 export interface JoinedGroup {
   name: string;
@@ -47,12 +48,19 @@ export function toJoinedGroups(links: { href: string; text: string }[]): JoinedG
 async function readJoinedGroups(page: Page): Promise<JoinedGroup[]> {
   await page.goto("https://www.facebook.com/groups/joins/?nav_source=tab", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(4000);
-  // The list loads as you scroll.
-  for (let i = 0; i < 6; i++) {
-    await page.mouse.wheel(0, 3000);
-    await page.waitForTimeout(1500);
-  }
   const main = page.locator('[role="main"]').first();
+  const scrollArea = (await main.count()) ? main : page.locator("body");
+  let stalls = 0;
+  // The list loads as you scroll.
+  // Smaller movements need more passes to cover the joined-groups list.
+  for (let i = 0; i < 24; i++) {
+    const before = await page.evaluate(() => window.scrollY);
+    await scrollFacebookFeed(page, scrollArea);
+    await pauseToRead(page);
+    const after = await page.evaluate(() => window.scrollY);
+    stalls = after === before ? stalls + 1 : 0;
+    if (stalls >= 3) break;
+  }
   const links = (await main.count()) ? await main.evaluate(extractGroupLinks) : await page.locator("body").evaluate(extractGroupLinks);
   return toJoinedGroups(links);
 }

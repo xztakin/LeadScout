@@ -1,0 +1,55 @@
+# LeadScout on a server: the app (with Chrome for Facebook), Ollama for the AI, and optionally Caddy
+# for HTTPS. See DEPLOY.md.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true # forwards stop signals so the app shuts down cleanly
+    env_file: .env.production
+    environment:
+      # The AI runs in the "ollama" container; the app doesn't start its own.
+      LLM_BASE_URL: http://ollama:11434/v1
+      # Dates ("is this event in the past?") and log times use this zone.
+      TZ: ${TZ:-America/Denver}
+    volumes:
+      - ./data:/app/data # database (back this up)
+      - ./facebook-profile:/app/facebook-profile # Facebook login session
+    ports:
+      - "127.0.0.1:3000:3000" # local only; put Caddy (below) or an SSH tunnel in front
+    shm_size: 1gb # Chrome needs more shared memory than Docker's default
+    depends_on:
+      - ollama
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama # downloaded models
+    # With an NVIDIA GPU (much faster), uncomment:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # HTTPS with automatic certificates. Start with: docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-leadscout.example.com}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - app
+
+volumes:
+  ollama:
+  caddy_data:
