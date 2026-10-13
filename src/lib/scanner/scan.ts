@@ -8,6 +8,7 @@ import { automatedSources, type AutomatedLeadSource, type RawPost } from "@/lib/
 import { postKeys } from "@/lib/dedup";
 import { prefilterReason } from "./prefilter";
 import { linkPostsToLeads, recordPosts, type PostOutcome } from "@/lib/db/posts";
+import { finishScanRun, finishSourceRun, startScanRun, startSourceRun, type RunTrigger } from "@/lib/db/runs";
 import { keywordMatcher } from "@/lib/sources/normalize";
 import type { BusinessSettings, Lead, SourceState } from "@/lib/types";
 
@@ -32,35 +33,66 @@ export interface SourceScanSummary {
   message?: string;
   fetched: number;
   matched: number;
+  /** Posts sent to the AI. */
+  analyzed: number;
   created: number;
+  /** Of the posts created, how many the AI judged leads. */
+  leads: number;
   notified: number;
 }
 
 // Kept on globalThis: Next.js loads this module separately for the startup scheduler
 // (instrumentation) and for each API route, and a module-level variable would let a scan started
 // from the dashboard run alongside the scheduler's, both opening the same Facebook profile.
-const globalForScan = globalThis as unknown as { leadScoutScanRunning?: Promise<SourceScanSummary[]> | null };
+const globalForScan = globalThis as unknown as {
+  leadScoutScanRunning?: Promise<SourceScanSummary[]> | null;
+  /** Sources being scanned right now, with when they started (for the dashboard). */
+  leadScoutSourcesRunning?: Map<string, string>;
+};
+const sourcesRunning = (globalForScan.leadScoutSourcesRunning ??= new Map());
+
+/** After a failed run, try again this soon instead of waiting the source's full interval. */
+const RETRY_AFTER_FAILURE_MINUTES = 10;
 
 /**
  * Runs every configured automated source once: fetch → keyword filter → analyze/score/respond
  * → store → notify. Concurrent calls share the in-flight run.
  */
-export function runScan(): Promise<SourceScanSummary[]> {
-  globalForScan.leadScoutScanRunning ??= scanAll().finally(() => {
+export function runScan(trigger: RunTrigger = "manual"): Promise<SourceScanSummary[]> {
+  globalForScan.leadScoutScanRunning ??= scanAll(trigger).finally(() => {
     globalForScan.leadScoutScanRunning = null;
   });
   return globalForScan.leadScoutScanRunning;
 }
 
-async function scanAll(): Promise<SourceScanSummary[]> {
+async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
   const started = Date.now();
   const [settings, states, sources] = await Promise.all([getSettings(), listSourceStates(), automatedSources()]);
   console.log(`[scan] starting scan of ${sources.length} source(s)`);
   const summaries: SourceScanSummary[] = [];
+  const runId = startScanRun(trigger);
   for (const source of sources) {
     const state = states.find((s) => s.source_id === source.id);
-    summaries.push(await scanSource(source, settings, state));
+    sourcesRunning.set(source.id, new Date().toISOString());
+    startSourceRun(runId, source.id, source.label);
+    try {
+      const summary = await scanSource(source, settings, state);
+      summaries.push(summary);
+      finishSourceRun(runId, source.id, summary);
+    } catch (err) {
+      finishSourceRun(runId, source.id, {
+        status: "error", fetched: 0, matched: 0, analyzed: 0, leads: 0, notified: 0,
+        message: err instanceof Error ? err.message : String(err),
+      });
+      throw err;
+    } finally {
+      sourcesRunning.delete(source.id);
+    }
   }
+  finishScanRun(runId, {
+    leads: summaries.reduce((sum, s) => sum + s.leads, 0),
+    notified: summaries.reduce((sum, s) => sum + s.notified, 0),
+  });
 
   const ran = summaries.filter((s) => s.status === "ok");
   const failed = summaries.filter((s) => s.status === "error");
@@ -90,7 +122,9 @@ async function scanSource(
     status: "ok",
     fetched: 0,
     matched: 0,
+    analyzed: 0,
     created: 0,
+    leads: 0,
     notified: 0,
   };
 
@@ -101,11 +135,15 @@ async function scanSource(
   }
 
   if (source.minIntervalMinutes && state?.last_run_at) {
-    const nextRun = Date.parse(state.last_run_at) + source.minIntervalMinutes * 60 * 1000;
+    // A failed run (e.g. the browser couldn't start) is retried sooner than a successful one is repeated.
+    const failed = Boolean(state.last_error) && state.last_success_at !== state.last_run_at;
+    const minutes = failed ? Math.min(source.minIntervalMinutes, RETRY_AFTER_FAILURE_MINUTES) : source.minIntervalMinutes;
+    const nextRun = Date.parse(state.last_run_at) + minutes * 60 * 1000;
     if (Date.now() < nextRun) {
       const time = new Date(nextRun).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      log(source.id, `skipped: ran recently; runs at most every ${source.minIntervalMinutes} min, next after ${time}`);
-      return { ...summary, status: "skipped", message: `Runs at most every ${source.minIntervalMinutes} min; next after ${time}.` };
+      const why = failed ? `last run failed; retrying after ${time}` : `ran recently; runs at most every ${source.minIntervalMinutes} min, next after ${time}`;
+      log(source.id, `skipped: ${why}`);
+      return { ...summary, status: "skipped", message: failed ? `Last run failed; retrying after ${time}.` : `Runs at most every ${source.minIntervalMinutes} min; next after ${time}.` };
     }
   }
 
@@ -243,6 +281,8 @@ async function scanSource(
     summary.fetched = totals.fetched;
     summary.matched = totals.matched;
     summary.created = created.length;
+    summary.analyzed = totals.analyzed;
+    summary.leads = created.filter((lead) => lead.is_legitimate).length;
     summary.notified = created.filter((lead) => lead.notified_at).length;
     const problems = [
       ...(result.warnings ?? []),
@@ -274,6 +314,8 @@ async function scanSource(
     summary.fetched = totals.fetched;
     summary.matched = totals.matched;
     summary.created = created.length;
+    summary.analyzed = totals.analyzed;
+    summary.leads = created.filter((lead) => lead.is_legitimate).length;
     summary.notified = created.filter((lead) => lead.notified_at).length;
     if (created.length) log(source.id, `${created.length} post(s) were analyzed before the failure and are saved`);
     log(source.id, `FAILED after ${seconds(started)}: ${summary.message}`);
@@ -300,6 +342,7 @@ export async function sourceStatuses() {
       lastFetched: state?.last_fetched ?? 0,
       lastMatched: state?.last_matched ?? 0,
       lastCreated: state?.last_created ?? 0,
+      runningSince: sourcesRunning.get(source.id) ?? null,
       skippedGroups: source.id === "facebook-groups" ? listFacebookGroupSkips() : [],
     };
   });

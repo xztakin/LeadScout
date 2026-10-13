@@ -264,4 +264,54 @@ export const migrations: { id: number; name: string; sql: string }[] = [
         from leads;
     `,
   },
+  {
+    id: 10,
+    name: "scan_runs",
+    sql: `
+      -- History of scans for the Runs tab: one row per scan, one per source within it.
+      -- status: running, done, interrupted (the app stopped mid-scan).
+      create table scan_runs (
+        id           integer primary key autoincrement,
+        trigger      text not null,
+        status       text not null default 'running' check (status in ('running', 'done', 'interrupted')),
+        started_at   text not null default ${NOW},
+        finished_at  text,
+        leads        integer not null default 0,
+        notified     integer not null default 0
+      );
+      create index scan_runs_started_idx on scan_runs (started_at);
+      -- status: running, ok, skipped (not set up / ran recently), error.
+      create table source_runs (
+        run_id       integer not null references scan_runs (id) on delete cascade,
+        source_id    text not null,
+        label        text not null,
+        status       text not null default 'running' check (status in ('running', 'ok', 'skipped', 'error')),
+        started_at   text not null default ${NOW},
+        finished_at  text,
+        fetched      integer not null default 0,
+        matched      integer not null default 0,
+        analyzed     integer not null default 0,
+        leads        integer not null default 0,
+        notified     integer not null default 0,
+        message      text,
+        primary key (run_id, source_id)
+      );
+    `,
+  },
+  {
+    id: 11,
+    name: "channel_post_dates",
+    sql: `
+      -- Post ids with trustworthy dates, per group: post ids grow with time within a group, so
+      -- these date posts whose own timestamp couldn't be read or was misread. Pruned after 120 days.
+      create table channel_post_dates (
+        source       text not null,
+        channel_key  text not null,
+        post_id      text not null,
+        posted_at    text not null,
+        primary key (source, channel_key, post_id)
+      );
+      create index channel_post_dates_posted_idx on channel_post_dates (posted_at);
+    `,
+  },
 ];

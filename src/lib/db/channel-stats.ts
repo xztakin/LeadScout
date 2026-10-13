@@ -122,3 +122,21 @@ export function rememberSeenPosts(source: string, channelKey: string, postKeys: 
     for (const key of new Set(postKeys)) upsert.run(source, channelKey, key);
   })();
 }
+
+/** Reference points (post id → date) for a channel; see PostDateChecker. */
+export function postDatePoints(source: string, channelKey: string): { id: string; time: number }[] {
+  const rows = db()
+    .prepare("select post_id, posted_at from channel_post_dates where source = ? and channel_key = ?")
+    .all(source, channelKey) as { post_id: string; posted_at: string }[];
+  return rows.map((r) => ({ id: r.post_id, time: Date.parse(r.posted_at) }));
+}
+
+export function rememberPostDates(source: string, channelKey: string, points: { id: string; time: number }[]): void {
+  const database = db();
+  const upsert = database.prepare(
+    "insert or replace into channel_post_dates (source, channel_key, post_id, posted_at) values (?, ?, ?, ?)",
+  );
+  database.transaction(() => {
+    for (const p of points) upsert.run(source, channelKey, p.id, new Date(p.time).toISOString());
+  })();
+}

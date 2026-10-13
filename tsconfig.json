@@ -32,9 +32,10 @@
     "**/*.ts",
     "**/*.tsx",
     ".next-audit-test/types/**/*.ts",
+    ".next-sched-test/types/**/*.ts",
     ".next/types/**/*.ts",
     "next-env.d.ts",
-    ".next-sched-test/types/**/*.ts"
+    ".next-runs-test/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

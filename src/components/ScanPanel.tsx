@@ -34,9 +34,13 @@ export function ScanPanel({ onScanned }: { onScanned: () => void }) {
   // While the bot runs, keep its status fresh, and reload the leads when a scheduled scan finishes.
   useEffect(() => {
     if (!scheduler?.running && !scheduler?.scanning) return;
-    const timer = setInterval(loadScheduler, 10_000);
+    // Sources too, so each one's "Running now" / last-run line stays current during a scan.
+    const timer = setInterval(() => {
+      loadScheduler();
+      load();
+    }, 10_000);
     return () => clearInterval(timer);
-  }, [scheduler?.running, scheduler?.scanning, loadScheduler]);
+  }, [scheduler?.running, scheduler?.scanning, loadScheduler, load]);
   const wasScanning = useRef(false);
   useEffect(() => {
     const scanningNow = scheduler?.scanning ?? false;
@@ -111,6 +115,8 @@ export function ScanPanel({ onScanned }: { onScanned: () => void }) {
     }
   }
 
+  const scanInProgress = scanning || Boolean(scheduler?.scanning) || Boolean(sources?.some((s) => s.runningSince));
+
   return (
     <section className="rounded-lg border border-stone-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -118,6 +124,9 @@ export function ScanPanel({ onScanned }: { onScanned: () => void }) {
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <span className={`h-2 w-2 rounded-full ${scheduler?.running ? "bg-emerald-500" : "bg-stone-300"}`} />
             Scanning bot: {scheduler?.running ? "on" : "off"}
+            <a href="/runs" className="ml-1 text-xs font-normal text-sky-700 underline">
+              All runs →
+            </a>
           </h2>
           <p className="text-xs text-stone-500">
             {!scheduler
@@ -150,9 +159,11 @@ export function ScanPanel({ onScanned }: { onScanned: () => void }) {
           {sources.map((source) => {
             const tone = source.missingConfig
               ? "bg-stone-300"
-              : source.lastError && source.lastSuccessAt !== source.lastRunAt
+              : source.runningSince
+                ? "bg-sky-500 animate-pulse"
+              : source.lastError && !scanInProgress && source.lastSuccessAt !== source.lastRunAt
                 ? "bg-red-500"
-                : source.lastError
+                : source.lastError && !scanInProgress
                   ? "bg-amber-400"
                   : source.lastRunAt
                     ? "bg-emerald-500"
@@ -169,11 +180,14 @@ export function ScanPanel({ onScanned }: { onScanned: () => void }) {
                 <p className="mt-1 text-stone-500">
                   {source.missingConfig
                     ? `Not set up: ${source.missingConfig}`
-                    : source.lastRunAt
+                    : source.runningSince
+                      ? `Running now (started ${new Date(source.runningSince).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })})…`
+                      : source.lastRunAt
                       ? `Last run: ${source.lastFetched} fetched, ${source.lastMatched} matched keywords, ${source.lastCreated} new`
                       : "Ready, hasn't run yet"}
                 </p>
-                {source.lastError && !source.missingConfig && (
+                {/* A previous run's error is history once a new scan is under way (see the Runs tab). */}
+                {source.lastError && !source.missingConfig && !scanInProgress && (
                   <p className="mt-1 break-words text-red-600">{source.lastError}</p>
                 )}
                 {source.skippedGroups.length > 0 && (

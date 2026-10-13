@@ -46,6 +46,10 @@ export function pruneOldRows(database: Database.Database): { leads: number; seen
       .prepare("delete from posts where last_seen_at < ? and (lead_id is null or lead_id not in (select id from leads))")
       .run(daysAgo(postDays));
   }
+  database.prepare("delete from channel_post_dates where posted_at < ?").run(daysAgo(120));
+  // Scan history (the Runs tab) covers the last 30 days.
+  database.prepare("delete from source_runs where run_id in (select id from scan_runs where started_at < ?)").run(daysAgo(30));
+  database.prepare("delete from scan_runs where started_at < ?").run(daysAgo(30));
   // "Already read" markers for scans only need to cover recent posts.
   database.prepare("delete from channel_seen_posts where seen_at < ?").run(daysAgo(30));
   if (leads || seen) console.log(`[db] retention: deleted ${leads} old lead(s), ${seen} old seen-post key(s)`);

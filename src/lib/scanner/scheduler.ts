@@ -47,7 +47,7 @@ async function tick() {
   state.scanning = true;
   state.lastRunAt = new Date().toISOString();
   try {
-    await runScan(); // logs its own progress and summary
+    await runScan("scheduled"); // logs its own progress and summary
   } catch (err) {
     console.error("[scan] run failed:", err);
   } finally {

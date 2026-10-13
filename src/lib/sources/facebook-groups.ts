@@ -5,7 +5,8 @@ import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { ensureLoggedIn, facebookCredentials, FacebookSessionError, fbLog, facebookVerificationRequired, markFacebookVerificationRequired } from "./facebook-auth";
 import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "./facebook-browser";
 import { scrollFacebookFeed, pauseToRead } from "./facebook-scroll";
-import { recordChannelScan, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
+import { postDatePoints, recordChannelScan, rememberPostDates, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
+import { numericPostId, PostDateChecker } from "./facebook-post-dates";
 import { facebookBaseMinutes, rankChannels } from "@/lib/scanner/group-tiers";
 import { facebookGroupId } from "./facebook-group-id";
 import { firstPostTime } from "./facebook-time";
@@ -227,6 +228,7 @@ export async function readGroup(
   // Hand each recent post over as soon as it's read, so a lead is analyzed and alerted on while
   // the rest of the group (and the other groups) are still being read.
   const groupKey = facebookGroupId(groupUrl);
+  const dates = new PostDateChecker(postDatePoints("facebook", groupKey));
   const read = await readFeed(
     page,
     feed,
@@ -236,8 +238,11 @@ export async function readGroup(
       if (onPost && (!post.postedAt || post.postedAt.getTime() >= cutoff)) onPost(toRaw(post));
     },
     seenPostKeys("facebook", groupKey),
+    dates,
   );
   rememberSeenPosts("facebook", groupKey, read.readKeys);
+  rememberPostDates("facebook", groupKey, dates.newPoints());
+  if (dates.corrected) log(`  corrected ${dates.corrected} post date(s) that didn't fit the group's post ids`);
   const extracted = read.posts;
   log(`  stopped after ${read.scrolls} scroll(s): ${read.reason}`);
 
@@ -279,6 +284,7 @@ async function readFeed(
   log: (message: string) => void,
   onPost?: (post: CollectedPost) => void,
   seenBefore: Set<string> = new Set(),
+  dates: PostDateChecker = new PostDateChecker(),
 ): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string; readKeys: string[] }> {
   const readKeys: string[] = [];
   let seenInARow = 0;
@@ -290,6 +296,8 @@ async function readFeed(
   // A post can be seen twice (e.g. truncated, then re-rendered expanded); match on link or opening text too.
   const collected = new Set<string>();
   let olderInARow = 0;
+  // The previous post's tooltip: the same text again means a stuck tooltip, not this post's time.
+  let lastTooltip = "";
   let stalls = 0;
   let timesRead = 0;
 
@@ -389,7 +397,16 @@ async function readFeed(
       if (linkKey) collected.add(linkKey);
       collected.add(textKey);
       const now = new Date();
-      const postedAt = firstPostTime([tooltip, ...extracted.timeTexts], now);
+      const freshTooltip = tooltip !== "" && tooltip !== lastTooltip;
+      if (tooltip) lastTooltip = tooltip;
+      const tooltipTime = freshTooltip ? firstPostTime([tooltip], now) : null;
+      // Check the time against the group's post ids (a stuck tooltip or a comment's timestamp
+      // can give an old post today's date).
+      const postedAt = dates.check(
+        numericPostId(extracted.permalink),
+        tooltipTime ?? firstPostTime(extracted.timeTexts, now),
+        tooltipTime !== null,
+      );
       if (postedAt) timesRead++;
       posts.push({ ...extracted, postedAt });
       onPost?.({ ...extracted, postedAt });

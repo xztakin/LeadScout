@@ -21,6 +21,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             </span>
             <div className="flex gap-1 text-sm">
               <NavLink href="/">Leads</NavLink>
+              <NavLink href="/runs">Runs</NavLink>
               <NavLink href="/analytics">Analytics</NavLink>
               <NavLink href="/audit">Audit</NavLink>
               <NavLink href="/settings">Settings</NavLink>
