@@ -333,4 +333,18 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       create index lead_notifications_lead_idx on lead_notifications (lead_id);
     `,
   },
+  {
+    id: 13,
+    name: "ops_problems",
+    sql: `
+      -- Problems posted to the Discord alerts channel (src/lib/ops-alerts.ts), kept across restarts
+      -- so the "resolved" message still comes after the app restarts.
+      create table ops_problems (
+        key          text primary key,
+        title        text not null,
+        failures     integer not null default 0,
+        alerted_at   text
+      );
+    `,
+  },
 ];

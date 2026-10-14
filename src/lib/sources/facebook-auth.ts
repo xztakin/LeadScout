@@ -78,7 +78,14 @@ export async function waitForManualLogin(
   // security check to the person.
   const credentials = facebookCredentials();
   const alreadyLoggedIn = await loggedInNow(page);
-  if (!alreadyLoggedIn && credentials && !/checkpoint|two_step/.test(page.url())) {
+  if (alreadyLoggedIn) {
+    // Nothing to do but clear any pause, so scans resume.
+    rmSync(failureMarker(profileDir), { force: true });
+    rmSync(verificationMarker(profileDir), { force: true });
+    console.log(`Already logged in; nothing to do. Session in ${profileDir}\n`);
+    return true;
+  }
+  if (credentials && !/checkpoint|two_step/.test(page.url())) {
     try {
       const email = page.locator('input[name="email"]:visible').first();
       const password = page.locator('input[name="pass"]:visible').first();
@@ -90,26 +97,29 @@ export async function waitForManualLogin(
     } catch {
       console.log("Couldn't find the login form to fill in; log in by hand in the window.");
     }
-  } else if (!alreadyLoggedIn) {
+  } else {
     console.log("Log in to Facebook in the browser window (complete any 2FA or security check).");
   }
   console.log("Close the window to cancel.\n");
 
   let closed = false;
   const cancelled = new AbortController();
-  context.on("close", () => {
+  const onClose = () => {
     closed = true;
     cancelled.abort();
-  });
+  };
+  context.on("close", onClose);
+  // Closing the window closes the page before (or without) the whole browser.
+  page.on("close", onClose);
   let triedEmailCode = false;
   // Require a usable page as well as the cookie, then recheck after redirects settle.
   while (!closed) {
     const recipient = process.env.FACEBOOK_EMAIL?.trim();
-    if (!triedEmailCode && recipient && emailCodesEnabled() && emailConfig() && await isEmailCodeScreen(page)) {
+    if (!triedEmailCode && recipient && emailCodesEnabled() && emailConfig() && await isEmailCodeScreen(page).catch(() => false)) {
       triedEmailCode = true;
       try {
         const code = await retrieveEmailCode(loginStartedAt, recipient, cancelled.signal, retrieveCode);
-        if (code && !closed && await isEmailCodeScreen(page)) await submitLoginCode(page, code);
+        if (code && !closed && await isEmailCodeScreen(page).catch(() => false)) await submitLoginCode(page, code);
         else if (!closed) console.log("No fresh Facebook login code arrived; enter it manually in the browser.");
       } catch {
         if (!closed) console.log("Couldn't retrieve the email login code; enter it manually in the browser.");
