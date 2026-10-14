@@ -5,6 +5,7 @@ import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { ensureLoggedIn, facebookCredentials, FacebookSessionError, fbLog, facebookVerificationRequired, markFacebookVerificationRequired } from "./facebook-auth";
 import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "./facebook-browser";
 import { scrollFacebookFeed, pauseToRead } from "./facebook-scroll";
+import { skipFacebookGroup } from "@/lib/db/facebook-group-skips";
 import { postDatePoints, recordChannelScan, rememberPostDates, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
 import { numericPostId, PostDateChecker } from "./facebook-post-dates";
 import { facebookBaseMinutes, rankChannels } from "@/lib/scanner/group-tiers";
@@ -197,6 +198,14 @@ export async function readGroup(
   try {
     await feed.waitFor({ timeout: 20_000 });
   } catch {
+    // A join request still waiting for approval: pause the group (it shows on the dashboard as
+    // pending, with a Resume button) instead of failing on it every run.
+    const main = (await page.locator('[role="main"]').first().innerText({ timeout: 3000 }).catch(() => "")) || "";
+    if (/Cancel request/i.test(main)) {
+      const name = (await page.locator("h1").first().textContent().catch(() => null))?.trim() || slug;
+      skipFacebookGroup({ name, url: `${base}/`, reason: "Join request pending. Resume scanning once approved." });
+      throw new Error(`Join request to "${name}" is still pending; skipping this group until you resume it on the dashboard.`);
+    }
     throw new Error("No post feed found (not a member of this group, or Facebook's layout changed).");
   }
   const groupName = (await page.locator("h1").first().textContent().catch(() => null))?.trim() || slug;
