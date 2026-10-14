@@ -70,7 +70,7 @@ function RunCard({ run }: { run: ScanRun }) {
         <span className="font-medium">{formatDate(run.started_at)}</span>
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${badge}`}>{label}</span>
         <span className="text-xs text-stone-500">
-          {run.trigger === "scheduled" ? "Scheduled" : "Started by hand"} ·{" "}
+          {run.trigger === "scheduled" ? "Scheduled" : run.trigger === "email" ? "New Facebook email" : "Started by hand"} ·{" "}
           {run.status === "interrupted" ? "stopped early" : duration(run.started_at, run.finished_at)}
         </span>
         {run.leads > 0 && (

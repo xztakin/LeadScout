@@ -52,6 +52,44 @@ const globalForScan = globalThis as unknown as {
 };
 const sourcesRunning = (globalForScan.leadScoutSourcesRunning ??= new Map());
 
+// One run of a source at a time (a new-email check and a scheduled scan could otherwise read the
+// same emails twice). Kept on globalThis like the other scan state.
+const sourceLocks = ((globalThis as unknown as { leadScoutSourceLocks?: Map<string, Promise<unknown>> }).leadScoutSourceLocks ??=
+  new Map());
+function withSourceLock<T>(sourceId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = sourceLocks.get(sourceId) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(fn);
+  sourceLocks.set(sourceId, next);
+  return next.finally(() => {
+    if (sourceLocks.get(sourceId) === next) sourceLocks.delete(sourceId);
+  });
+}
+
+/**
+ * Runs one source right away (ignoring its minimum interval), e.g. when a Facebook notification
+ * email arrives. Recorded on the Runs tab like any scan.
+ */
+export async function runSourceNow(sourceId: string, trigger: RunTrigger): Promise<SourceScanSummary | null> {
+  const [settings, states, sources] = await Promise.all([getSettings(), listSourceStates(), automatedSources()]);
+  const source = sources.find((s) => s.id === sourceId);
+  if (!source) return null;
+  return withSourceLock(sourceId, async () => {
+    const state = (await listSourceStates()).find((s) => s.source_id === sourceId) ?? states.find((s) => s.source_id === sourceId);
+    const runId = startScanRun(trigger);
+    sourcesRunning.set(source.id, new Date().toISOString());
+    startSourceRun(runId, source.id, source.label);
+    try {
+      const summary = await scanSource(source, settings, state, { ignoreInterval: true });
+      finishSourceRun(runId, source.id, summary);
+      finishScanRun(runId, { leads: summary.leads, notified: summary.notified });
+      alertOnSourceResult(source, summary);
+      return summary;
+    } finally {
+      sourcesRunning.delete(source.id);
+    }
+  });
+}
+
 /** After a failed run, try again this soon instead of waiting the source's full interval. */
 const RETRY_AFTER_FAILURE_MINUTES = 10;
 
@@ -77,7 +115,10 @@ async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
     sourcesRunning.set(source.id, new Date().toISOString());
     startSourceRun(runId, source.id, source.label);
     try {
-      const summary = await scanSource(source, settings, state);
+      // Waits if the same source is already running (e.g. an instant new-email check).
+      const summary = await withSourceLock(source.id, async () =>
+        scanSource(source, settings, (await listSourceStates()).find((s) => s.source_id === source.id) ?? state),
+      );
       summaries.push(summary);
       finishSourceRun(runId, source.id, summary);
       alertOnSourceResult(source, summary);
@@ -137,6 +178,7 @@ async function scanSource(
   source: AutomatedLeadSource,
   settings: BusinessSettings,
   state: SourceState | undefined,
+  { ignoreInterval = false } = {},
 ): Promise<SourceScanSummary> {
   const summary: SourceScanSummary = {
     sourceId: source.id,
@@ -156,7 +198,7 @@ async function scanSource(
     return { ...summary, status: "skipped", message: missing };
   }
 
-  if (source.minIntervalMinutes && state?.last_run_at) {
+  if (!ignoreInterval && source.minIntervalMinutes && state?.last_run_at) {
     // A failed run (e.g. the browser couldn't start) is retried sooner than a successful one is repeated.
     const failed = Boolean(state.last_error) && state.last_success_at !== state.last_run_at;
     const minutes = failed ? Math.min(source.minIntervalMinutes, RETRY_AFTER_FAILURE_MINUTES) : source.minIntervalMinutes;

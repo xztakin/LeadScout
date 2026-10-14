@@ -3,7 +3,7 @@ import { db } from "./client";
 
 /** Scan history for the Runs tab (tables scan_runs and source_runs; see migrations.ts). */
 
-export type RunTrigger = "scheduled" | "manual";
+export type RunTrigger = "scheduled" | "manual" | "email";
 export type SourceRunStatus = "running" | "ok" | "skipped" | "error";
 
 export interface SourceRun {
@@ -32,10 +32,19 @@ export interface ScanRun {
   sources: SourceRun[];
 }
 
-/** Starts a scan's record. Any scan still marked running was cut off by a restart. */
+// When this app process started: runs still marked running from before then were cut off by a
+// restart. (Runs started since may be in progress alongside, e.g. a new-email check during a scan.)
+const bootedAt = ((globalThis as unknown as { leadScoutBootedAt?: string }).leadScoutBootedAt ??= new Date().toISOString());
+
+/** Starts a scan's record, marking runs cut off by an earlier restart as interrupted. */
 export function startScanRun(trigger: RunTrigger): number {
-  db().prepare("update scan_runs set status = 'interrupted' where status = 'running'").run();
-  db().prepare("update source_runs set status = 'error', message = coalesce(message, 'Interrupted (the app stopped mid-scan)') where status = 'running'").run();
+  db().prepare("update scan_runs set status = 'interrupted' where status = 'running' and started_at < ?").run(bootedAt);
+  db()
+    .prepare(
+      `update source_runs set status = 'error', message = coalesce(message, 'Interrupted (the app stopped mid-scan)')
+       where status = 'running' and started_at < ?`,
+    )
+    .run(bootedAt);
   return Number(db().prepare("insert into scan_runs (trigger) values (?)").run(trigger).lastInsertRowid);
 }
 

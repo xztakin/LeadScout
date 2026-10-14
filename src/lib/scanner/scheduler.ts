@@ -1,6 +1,7 @@
 import "server-only";
 import { reportProblem, reportRecovered } from "@/lib/ops-alerts";
-import { runScan } from "./scan";
+import { startEmailWatcher, stopEmailWatcher } from "@/lib/sources/facebook-email-watch";
+import { runScan, runSourceNow } from "./scan";
 
 /**
  * Repeating scans inside the Next.js server process. Off until started: either with the `--scan`
@@ -85,6 +86,8 @@ export function startScheduler(delayMs = 0): SchedulerStatus {
   state.nextRunAt = new Date(Date.now() + delayMs).toISOString();
   state.timer = setTimeout(tick, delayMs);
   console.log(`[scan] scanning started: every ${scanIntervalMinutes()} minute(s)`);
+  // Facebook notification emails are handled the moment they arrive, while the bot is on.
+  startEmailWatcher(() => runSourceNow("facebook-email", "email"));
   return schedulerStatus();
 }
 
@@ -93,6 +96,7 @@ export function stopScheduler(): SchedulerStatus {
   if (state.timer) {
     clearTimeout(state.timer);
     state.timer = null;
+    stopEmailWatcher();
     state.startedAt = null;
     console.log(`[scan] scanning stopped${state.scanning ? " (the current scan will finish)" : ""}`);
   }
