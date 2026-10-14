@@ -27,6 +27,8 @@ const STOP_GRACE_MS = 5000;
 // the terminal, with a timestamp on each line, keeping the file under MAX_LOG_BYTES by rotating it
 // to <file>.1.
 const LOG_FILE = process.env.LEADSCOUT_LOG_FILE || null;
+// Set for the macOS background service (scripts/macos-service.mjs), not for `npm run dev` in a terminal.
+const SERVICE = Boolean(LOG_FILE);
 const MAX_LOG_BYTES = 10 * 1024 * 1024;
 let logFd = null;
 let logBytes = 0;
@@ -115,6 +117,24 @@ function groupAlive(pgid) {
   }
 }
 
+// Problem alerts to the Discord alerts channel (DISCORD_BOT_TOKEN + DISCORD_ALERTS_CHANNEL_ID).
+// Crashes are always posted; starts and stops only for the background service (SERVICE).
+async function opsAlert(content) {
+  const token = process.env.DISCORD_BOT_TOKEN;
+  const channel = process.env.DISCORD_ALERTS_CHANNEL_ID;
+  if (!token || !channel) return;
+  try {
+    await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bot ${token}` },
+      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch {
+    // offline or Discord down: nothing more to do
+  }
+}
+
 function log(message) {
   writeLog(`[leadscout] ${message}\n`);
 }
@@ -164,9 +184,10 @@ async function main() {
   let shuttingDown = false;
   let watchdog = null;
 
-  const shutdown = async (code) => {
+  const shutdown = async (code, alert) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    if (alert) await opsAlert(alert);
     // Reverse start order: the app first so it isn't mid-request to Ollama, then Ollama.
     const running = children.filter((c) => groupAlive(c.pgid)).reverse();
     if (running.length) log(`stopping ${running.map((c) => c.name).join(" and ")}...`);
@@ -185,7 +206,12 @@ async function main() {
   };
 
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.on(signal, () => shutdown(signal === "SIGINT" ? 130 : 143));
+    process.on(signal, () =>
+      shutdown(
+        signal === "SIGINT" ? 130 : 143,
+        SERVICE ? "🔴 **LeadScout stopped** (Stop from the menu, logging out, or the Mac shutting down). No scans until it starts again." : null,
+      ),
+    );
   }
 
   // npm doesn't always pass signals on (e.g. SIGHUP when a terminal closes), so also stop when
@@ -214,12 +240,15 @@ async function main() {
         return;
       }
       log(`${name} exited (${reason}); shutting down`);
-      shutdown(code ?? 1);
+      shutdown(
+        code ?? 1,
+        `🔴 **LeadScout crashed:** ${name} exited unexpectedly (${reason}).${SERVICE ? " It restarts on its own in about 30 seconds; if it doesn't, check data/logs/leadscout.log." : ""}`,
+      );
     });
     child.on("error", (err) => {
       if (shuttingDown) return;
       log(`couldn't start ${name}: ${err.message}`);
-      shutdown(1);
+      shutdown(1, `🔴 **LeadScout couldn't start ${name}:** ${err.message}`);
     });
     return child;
   };
@@ -252,10 +281,11 @@ async function main() {
             while (restarts.length && restarts[0] < now - 10 * 60 * 1000) restarts.shift();
             if (restarts.length > 5) {
               log(`Ollama keeps stopping (${reason}); shutting down. See data/ollama.log`);
-              shutdown(1);
+              shutdown(1, `🔴 **The AI model (Ollama) keeps crashing** (${reason}); LeadScout is shutting down. See data/ollama.log.`);
               return;
             }
             log(`Ollama stopped unexpectedly (${reason}); restarting it`);
+            void opsAlert(`⚠️ **The AI model (Ollama) stopped unexpectedly** (${reason}); restarting it.`);
             setTimeout(() => {
               if (!shuttingDown) startOllama();
             }, 2000);
@@ -268,7 +298,7 @@ async function main() {
         if (shuttingDown) return;
         if (Date.now() > deadline) {
           log("Ollama didn't come up within 30s; see data/ollama.log");
-          return shutdown(1);
+          return shutdown(1, "🔴 **LeadScout couldn't start:** the AI model (Ollama) didn't come up within 30 seconds. See data/ollama.log.");
         }
         await new Promise((r) => setTimeout(r, 300));
       }
@@ -296,6 +326,7 @@ async function main() {
   const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   // stdin isn't shared: Next.js runs in its own process group, and a background group reading the
   // terminal would be suspended. Output still goes to this terminal.
+  if (SERVICE) void opsAlert(`🟢 **LeadScout started**${process.env.LEADSCOUT_AUTO_SCAN === "true" ? " with the scanning bot on" : " (scanning bot off)"}.`);
   const nextChild = startChild("Next.js", process.execPath, [nextBin, mode, ...nextArgs], {
     stdio: ["ignore", LOG_FILE ? "pipe" : "inherit", LOG_FILE ? "pipe" : "inherit"],
   });

@@ -2,6 +2,7 @@ import "server-only";
 import { env } from "@/lib/env";
 import type { BusinessSettings, Lead } from "@/lib/types";
 import { recordNotification } from "@/lib/db/notifications";
+import { reportProblem, reportRecovered } from "@/lib/ops-alerts";
 import { consoleNotifier, discordNotifier, telegramNotifier, emailConfig, emailNotifier } from "./providers";
 import type { LeadNotification, Notifier } from "./types";
 
@@ -102,9 +103,13 @@ async function sendToAll(notification: LeadNotification, channels?: string[]): P
   const notifiers = enabledNotifiers().filter((n) => !channels || channels.includes(n.id));
   const settled = await Promise.allSettled(notifiers.map((notifier) => notifier.send(notification)));
   return settled.map((result, i) => {
-    if (result.status === "fulfilled") return { provider: notifiers[i].id, ok: true, ref: result.value || undefined };
+    if (result.status === "fulfilled") {
+      reportRecovered(`notify:${notifiers[i].id}`, `${notifiers[i].id} lead alerts are being delivered again`);
+      return { provider: notifiers[i].id, ok: true, ref: result.value || undefined };
+    }
     console.error(`[notifications] ${notifiers[i].id} failed:`, result.reason);
     const error = result.reason instanceof Error ? result.reason.message : String(result.reason);
+    reportProblem(`notify:${notifiers[i].id}`, `A lead alert couldn't be sent by ${notifiers[i].id}`, `${notification.summary}\n${error}`);
     return { provider: notifiers[i].id, ok: false, error };
   });
 }

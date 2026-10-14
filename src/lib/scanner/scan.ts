@@ -9,6 +9,7 @@ import { postKeys } from "@/lib/dedup";
 import { prefilterReason } from "./prefilter";
 import { linkPostsToLeads, recordPosts, type PostOutcome } from "@/lib/db/posts";
 import { finishScanRun, finishSourceRun, startScanRun, startSourceRun, type RunTrigger } from "@/lib/db/runs";
+import { reportProblem, reportRecovered } from "@/lib/ops-alerts";
 import { keywordMatcher } from "@/lib/sources/normalize";
 import type { BusinessSettings, Lead, SourceState } from "@/lib/types";
 
@@ -79,6 +80,7 @@ async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
       const summary = await scanSource(source, settings, state);
       summaries.push(summary);
       finishSourceRun(runId, source.id, summary);
+      alertOnSourceResult(source, summary);
     } catch (err) {
       finishSourceRun(runId, source.id, {
         status: "error", fetched: 0, matched: 0, analyzed: 0, leads: 0, notified: 0,
@@ -109,6 +111,22 @@ async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
     console.log("[scan] no source is set up yet; see the reasons above (or the scan panel on the Leads page)");
   }
   return summaries;
+}
+
+/**
+ * Posts source failures to the alerts channel. Login and security checks need a person, so they
+ * alert right away; other failures alert after a repeat (Reddit after 3, since it refuses
+ * requests from time to time).
+ */
+function alertOnSourceResult(source: AutomatedLeadSource, summary: SourceScanSummary) {
+  const key = `source:${source.id}`;
+  if (summary.status === "error") {
+    const message = summary.message ?? "unknown error";
+    const needsPerson = /log ?in|login|checkpoint|verif|security check|two-factor|password/i.test(message);
+    reportProblem(key, `${source.label} failed`, message, { after: needsPerson ? 1 : source.id === "reddit" ? 3 : 2 });
+  } else if (summary.status === "ok") {
+    reportRecovered(key, `${source.label} is working again`);
+  }
 }
 
 async function scanSource(
@@ -290,6 +308,12 @@ async function scanSource(
       ...(totals.queued ? [`${totals.queued} more posts queued for the next run`] : []),
     ];
     if (problems.length) summary.message = [...new Set(problems)].slice(0, 5).join("; ");
+    // Posts that couldn't be analyzed (e.g. the AI model is down) are missed leads: alert at once.
+    if (errors.length) {
+      reportProblem(`analysis:${source.id}`, `${errors.length} post(s) from ${source.label} couldn't be analyzed`, errors[0]);
+    } else if (totals.analyzed > 0) {
+      reportRecovered(`analysis:${source.id}`, `Posts from ${source.label} are being analyzed again`);
+    }
     log(
       source.id,
       `finished in ${seconds(started)}: ${created.filter((lead) => lead.is_legitimate).length} lead(s), ` +

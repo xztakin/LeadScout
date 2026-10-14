@@ -1,4 +1,5 @@
 import "server-only";
+import { reportProblem, reportRecovered } from "@/lib/ops-alerts";
 import { runScan } from "./scan";
 
 /**
@@ -48,8 +49,10 @@ async function tick() {
   state.lastRunAt = new Date().toISOString();
   try {
     await runScan("scheduled"); // logs its own progress and summary
+    reportRecovered("scan", "Scans are running again");
   } catch (err) {
     console.error("[scan] run failed:", err);
+    reportProblem("scan", "A scan crashed", err instanceof Error ? err.message : String(err));
   } finally {
     state.scanning = false;
   }
