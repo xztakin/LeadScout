@@ -82,7 +82,7 @@ export const redditSource: AutomatedLeadSource = {
     return settings.reddit_subreddits.length > 0 ? null : "Add subreddits on the Settings page.";
   },
 
-  async scan({ settings, cursor }) {
+  async scan({ settings }) {
     const auth = hasApiCredentials() ? await accessToken() : null;
     const cutoff = Date.now() / 1000 - MAX_AGE_DAYS * 24 * 60 * 60;
     const posts: RawPost[] = [];
@@ -118,7 +118,9 @@ export const redditSource: AutomatedLeadSource = {
     // Without an account Reddit allows very few requests (a second one seconds later got HTTP 429),
     // so make one per scan and take turns; Reddit runs every 30 min, so each feed is read hourly.
     // With API credentials the limits are higher: read them all.
-    const turn = cursor && typeof cursor === "object" && "nextRequest" in cursor ? Number(cursor.nextRequest) || 0 : 0;
+    // Turns go by the clock (one per half hour), not by a saved cursor: a failed scan doesn't save
+    // its cursor, so a feed Reddit keeps refusing (HTTP 403/429) would otherwise get every turn.
+    const turn = Math.floor(Date.now() / (30 * 60 * 1000));
     const due = auth || requests.length === 0 ? requests : [requests[turn % requests.length]];
 
     for (const [index, { label, url }] of due.entries()) {
@@ -175,6 +177,6 @@ export const redditSource: AutomatedLeadSource = {
     if (successfulFeeds === 0 && warnings.length > 0) {
       throw new Error(warnings.join("; "));
     }
-    return { posts, warnings, ...(!auth ? { cursor: { nextRequest: (turn + 1) % Math.max(1, requests.length) } } : {}) };
+    return { posts, warnings };
   },
 };
