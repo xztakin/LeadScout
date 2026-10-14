@@ -91,8 +91,12 @@ function install() {
   const url = `http://localhost:${port}`;
 
   // Replace an older install, but don't start a second copy next to one you started by hand.
+  const wasLoaded = loaded(SERVER);
   unload(SERVER);
   unload(TRAY);
+  // The old instance takes a few seconds to shut down (it stops Next.js, then Ollama): wait for it
+  // to let go of the port before deciding something else is using it.
+  for (let i = 0; wasLoaded && portInUse(port) && i < 30; i++) spawnSync("sleep", ["1"]);
   if (portInUse(port)) fail(`Something is already using port ${port} (an \`npm start\` / \`npm run dev\` in a terminal?). Stop it, then run this again.`);
 
   if (!flags.includes("--skip-build")) {

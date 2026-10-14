@@ -114,16 +114,20 @@ async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
 }
 
 /**
- * Posts source failures to the alerts channel. Login and security checks need a person, so they
- * alert right away; other failures alert after a repeat (Reddit after 3, since it refuses
- * requests from time to time).
+ * Posts source problems to the alerts channel. Anything that needs a person (a Facebook login or
+ * security check) alerts right away, whether the run failed outright, stopped partway with a
+ * warning, or was skipped because scanning is paused for it; it's re-reported every run, so the
+ * 6-hourly reminder keeps coming until it's fixed. Other failures alert after a repeat (Reddit
+ * after 3, since it refuses requests from time to time).
  */
 function alertOnSourceResult(source: AutomatedLeadSource, summary: SourceScanSummary) {
   const key = `source:${source.id}`;
-  if (summary.status === "error") {
-    const message = summary.message ?? "unknown error";
-    const needsPerson = /log ?in|login|checkpoint|verif|security check|two-factor|password/i.test(message);
-    reportProblem(key, `${source.label} failed`, message, { after: needsPerson ? 1 : source.id === "reddit" ? 3 : 2 });
+  const message = summary.message ?? "";
+  const needsPerson = /log ?in|checkpoint|verif|security check|two-factor|captcha/i.test(message);
+  if (needsPerson) {
+    reportProblem(key, `${source.label} needs you`, message, { after: 1 });
+  } else if (summary.status === "error") {
+    reportProblem(key, `${source.label} failed`, message || "unknown error", { after: source.id === "reddit" ? 3 : 2 });
   } else if (summary.status === "ok") {
     reportRecovered(key, `${source.label} is working again`);
   }

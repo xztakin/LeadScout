@@ -6,8 +6,12 @@ import { channelStats, type ChannelStats } from "@/lib/db/channel-stats";
  * for a scan:
  *
  *   hot   2+ leads in 30 days, or a strong (70+) lead in 30 days  → every run
- *   warm  any lead in 90 days, or still new (< TRIAL_SCANS scans)  → every FACEBOOK_WARM_EVERY_HOURS (3)
+ *   warm  any lead in 90 days, or still in its trial               → every FACEBOOK_WARM_EVERY_HOURS (3)
  *   cold  no leads in 90 days after the trial                      → every FACEBOOK_COLD_EVERY_HOURS (12)
+ *
+ * The trial lasts FACEBOOK_TRIAL_DAYS (7) from a group's first scan, and at least TRIAL_SCANS
+ * scans. It's by time, not just scan count: a few scans in one evening (or while the Mac mostly
+ * slept) aren't a fair test of a group.
  *
  * Due channels are returned best-first, so the most productive groups are scanned before anything
  * can interrupt a run (e.g. a Facebook security check).
@@ -31,6 +35,10 @@ export interface RankedChannel extends ChannelStats {
 }
 
 const TRIAL_SCANS = 3;
+const trialDays = () => {
+  const days = Number(process.env.FACEBOOK_TRIAL_DAYS);
+  return Number.isFinite(days) && days >= 0 ? days : 7;
+};
 const TIER_ORDER: Record<Tier, number> = { hot: 0, warm: 1, cold: 2 };
 
 const hours = (name: string, fallback: number) => {
@@ -46,12 +54,17 @@ export function tierIntervals(baseMinutes: number): Record<Tier, number> {
   };
 }
 
-export function classify(stats: ChannelStats): { tier: Tier; reason: string } {
+export function classify(stats: ChannelStats, now = Date.now()): { tier: Tier; reason: string } {
   if (stats.pinnedTier) return { tier: stats.pinnedTier, reason: `pinned ${stats.pinnedTier} (manual)` };
   if (stats.leads30 >= 2) return { tier: "hot", reason: `${stats.leads30} leads in 30 days` };
   if (stats.strongLeads30 >= 1) return { tier: "hot", reason: "strong lead (70+) in 30 days" };
   if (stats.leads90 >= 1) return { tier: "warm", reason: `${stats.leads90} lead(s) in 90 days` };
   if (stats.scans < TRIAL_SCANS) return { tier: "warm", reason: `new group (${stats.scans}/${TRIAL_SCANS} trial scans)` };
+  const trialEnds = stats.firstScannedAt ? Date.parse(stats.firstScannedAt) + trialDays() * 24 * 60 * 60 * 1000 : 0;
+  if (now < trialEnds) {
+    const until = new Date(trialEnds).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return { tier: "warm", reason: `new group (trial until ${until})` };
+  }
   return { tier: "cold", reason: `no leads in 90 days (${stats.scans} scans)` };
 }
 
@@ -74,7 +87,7 @@ export function rankChannels(
   return urls
     .map((url, i) => {
       const s = stats.get(keys[i])!;
-      const { tier, reason } = classify(s);
+      const { tier, reason } = classify(s, now);
       const intervalMinutes = intervals[tier];
       const next = s.lastScannedAt ? Date.parse(s.lastScannedAt) + intervalMinutes * 60 * 1000 : null;
       return {

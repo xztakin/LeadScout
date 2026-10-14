@@ -111,7 +111,7 @@ Each run opens each group sorted by new posts and scrolls until it reaches posts
 | Tier | Rule | Scanned |
 | --- | --- | --- |
 | hot | 2+ leads in 30 days, or a lead scoring 70+ in 30 days | every run (`FACEBOOK_SCAN_INTERVAL_MINUTES`) |
-| warm | a lead in the last 90 days, or a new group (first 3 scans) | every `FACEBOOK_WARM_EVERY_HOURS` (3) |
+| warm | a lead in the last 90 days, or a new group (its first `FACEBOOK_TRIAL_DAYS`, default 7 days, and at least 3 scans) | every `FACEBOOK_WARM_EVERY_HOURS` (3) |
 | cold | no leads in 90 days | every `FACEBOOK_COLD_EVERY_HOURS` (12) |
 
 To override the ranking for a group, pin it: `npm run facebook:tier -- <group url> hot` (or `warm` / `cold`; `auto` unpins). Pinning also makes it due on the next scan. `npm run facebook:tier` alone lists every group with its tier and next scan.
