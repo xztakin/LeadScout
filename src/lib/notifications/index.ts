@@ -76,13 +76,24 @@ function leadNotification(lead: Lead): LeadNotification {
   };
 }
 
-/** The event's date/time as the post states it, else the resolved date ("Sat, Oct 24"), else null. */
+/** "Sat, Aug 7th 2027" from 2027-08-07. Exported for testing. */
+export function formatEventDay(iso: string): string {
+  const date = new Date(`${iso}T00:00:00Z`);
+  const day = date.getUTCDate();
+  const suffix = day % 10 === 1 && day !== 11 ? "st" : day % 10 === 2 && day !== 12 ? "nd" : day % 10 === 3 && day !== 13 ? "rd" : "th";
+  const weekday = date.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+  const month = date.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+  return `${weekday}, ${month} ${day}${suffix} ${date.getUTCFullYear()}`;
+}
+
+/**
+ * When the event is: the exact date in one format ("Sat, Aug 7th 2027") plus the time of day if
+ * the post gives one; the post's own wording only when there's no exact date ("next spring").
+ */
 function leadWhen(lead: Lead): string | null {
-  const pretty = (iso: string) =>
-    new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-  const stated = lead.event_date?.trim() ?? "";
-  // The date as the post says it ("Oct. 24th"), unless the AI only gave a bare 2026-10-24.
-  const date = stated && !/^\d{4}-\d{2}-\d{2}$/.test(stated) ? stated : lead.event_date_iso ? pretty(lead.event_date_iso) : stated;
+  const date = lead.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(lead.event_date_iso)
+    ? formatEventDay(lead.event_date_iso)
+    : lead.event_date?.trim() ?? "";
   // The time of day, kept in the stored analysis (posts analyzed before it existed don't have it).
   const time = ((lead.analysis as { event_time?: string | null } | null)?.event_time ?? "").trim();
   const when = [date, time && !date.toLowerCase().includes(time.toLowerCase()) ? time : ""].filter(Boolean).join(", ");
