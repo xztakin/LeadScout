@@ -347,4 +347,13 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    id: 14,
+    name: "travel_radius",
+    sql: `
+      -- Beyond the service radius, requests up to this distance still count as leads (scored a bit
+      -- lower): places the business travels to for worthwhile jobs. 0 = no travel area.
+      alter table business_settings add column travel_radius_miles integer not null default 0;
+    `,
+  },
 ];

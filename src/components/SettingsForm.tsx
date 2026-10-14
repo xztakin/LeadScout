@@ -19,6 +19,7 @@ export function SettingsForm({ initial }: { initial: BusinessSettings }) {
     business_type: initial.business_type ?? "",
     home_location: initial.home_location ?? "",
     service_radius_miles: String(initial.service_radius_miles),
+    travel_radius_miles: String(initial.travel_radius_miles ?? 0),
     priority_locations: toLines(initial.priority_locations),
     services_offered: toLines(initial.services_offered),
     business_description: initial.business_description ?? "",
@@ -54,6 +55,7 @@ export function SettingsForm({ initial }: { initial: BusinessSettings }) {
         body: JSON.stringify({
           ...form,
           service_radius_miles: Number(form.service_radius_miles),
+          travel_radius_miles: Number(form.travel_radius_miles),
           min_lead_score: Number(form.min_lead_score),
           notify_threshold: Number(form.notify_threshold),
           priority_locations: fromLines(form.priority_locations),
@@ -98,6 +100,11 @@ export function SettingsForm({ initial }: { initial: BusinessSettings }) {
           <div>
             <label className={label} htmlFor="service_radius_miles">Radius (miles)</label>
             <input className={input} type="number" min={1} max={500} {...field("service_radius_miles")} />
+          </div>
+          <div>
+            <label className={label} htmlFor="travel_radius_miles">Travel radius (miles, 0 = off)</label>
+            <input className={input} type="number" min={0} max={1500} {...field("travel_radius_miles")} />
+            <p className="mt-1 text-xs text-stone-500">Requests past the service radius but within this distance still count, scored a little lower.</p>
           </div>
         </div>
         <div>

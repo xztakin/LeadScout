@@ -40,6 +40,32 @@ const PLACES: Record<string, [number, number]> = {
   monticello: [37.87, -109.34], blanding: [37.62, -109.48],
   // Uinta Basin
   vernal: [40.46, -109.53], roosevelt: [40.3, -109.99], duchesne: [40.16, -110.4],
+  // More towns (added after leads in unlisted towns were judged "in the area" by guesswork)
+  // Utah County / Salt Lake / Davis / Weber / Cache
+  "elk ridge": [40.01, -111.68], "woodland hills": [40.0, -111.65], "lake shore": [40.12, -111.71], goshen: [39.95, -111.9],
+  "sugar house": [40.72, -111.86], daybreak: [40.53, -111.98], "north salt lake": [40.85, -111.91], "woods cross": [40.87, -111.89],
+  "west bountiful": [40.89, -111.9], "fruit heights": [41.03, -111.9], "west point": [41.12, -112.08], "south weber": [41.13, -111.93],
+  "washington terrace": [41.18, -111.98], riverdale: [41.18, -112.0], "south ogden": [41.19, -111.97], "west haven": [41.2, -112.05],
+  "plain city": [41.3, -112.09], "pleasant view": [41.32, -111.99], harrisville: [41.28, -112.0], willard: [41.41, -112.04],
+  eden: [41.3, -111.82], huntsville: [41.26, -111.77], "ogden valley": [41.28, -111.8], hyrum: [41.63, -111.85],
+  "north logan": [41.77, -111.8], providence: [41.71, -111.82], "garden city": [41.95, -111.39], "bear lake": [41.95, -111.33],
+  // Tooele / Summit / Wasatch
+  erda: [40.6, -112.3], "stansbury park": [40.64, -112.3], "lake point": [40.68, -112.27], wendover: [40.74, -114.04],
+  "deer valley": [40.63, -111.48], "kimball junction": [40.72, -111.54], sundance: [40.39, -111.58], snowbird: [40.58, -111.66],
+  "jordanelle": [40.6, -111.42], "francis": [40.61, -111.28], oakley: [40.71, -111.3],
+  // Central / Carbon / Emery
+  helper: [39.68, -110.85], wellington: [39.54, -110.73], huntington: [39.33, -110.96], "castle dale": [39.21, -111.02],
+  ferron: [39.09, -111.13], gunnison: [39.16, -111.82], monroe: [38.63, -112.12], loa: [38.4, -111.64], bicknell: [38.34, -111.55],
+  "capitol reef": [38.29, -111.26], hanksville: [38.37, -110.71], milford: [38.4, -113.01],
+  // Southern Utah
+  toquerville: [37.25, -113.28], "la verkin": [37.2, -113.27], laverkin: [37.2, -113.27], leeds: [37.24, -113.36],
+  "washington city": [37.13, -113.51], ivins: [37.17, -113.68], "santa clara": [37.13, -113.65], springdale: [37.19, -112.99],
+  "new harmony": [37.48, -113.31], enterprise: [37.57, -113.72], parowan: [37.84, -112.83], "brian head": [37.69, -112.85],
+  orderville: [37.28, -112.64], tropic: [37.62, -112.08], escalante: [37.77, -111.6], "lake powell": [37.07, -111.24],
+  "big water": [37.08, -111.66], bluff: [37.28, -109.55], "mexican hat": [37.15, -109.86], canyonlands: [38.2, -109.93],
+  "southern utah": [37.4, -113.2],
+  // Just outside Utah
+  "grand junction": [39.07, -108.55], evanston: [41.27, -110.96], mesquite: [36.8, -114.07],
 };
 
 const KEYS = Object.keys(PLACES).sort((a, b) => b.length - a.length); // longest first ("west valley city" before "west valley")

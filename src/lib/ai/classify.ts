@@ -39,7 +39,7 @@ Answer each field carefully:
 - request_quote: copy the exact words where the author asks to find, hire, or get recommendations for a provider (e.g. "needs someone who can do zombie SFX makeup", "ISO hair stylist", "any recommendations?"), or null if there are none. Asking for opinions or advice ("should I wear contacts or glasses?") is not a request for a provider.
 - offer_quote: copy the exact words where the author advertises THEIR OWN services, openings, prices or booking (e.g. "I only have two dates left", "DM me to book", "I'm offering affordable bridal makeup"), or null if there are none. Telling readers who are "still looking for an artist" to contact the author is an offer. In a gig or job posting, "send me your portfolio" or "DM me" is part of the request, not an offer.
 - hair_makeup_quote: copy the exact words where the author asks for someone to do HAIR or MAKEUP work (e.g. "Looking for HMU artist for this Saturday shoot", "need someone to do my face for prom", "anyone know someone who can do bridal looks", "need SFX makeup for 6 extras"), or null if the post doesn't ask for hair or makeup. HMU / HMUA means hair and makeup (though "hmu" can also mean "hit me up"; judge by context).
-- hiring_for_hair_or_makeup: answer directly: is the author hiring, or looking to hire or get recommendations for, someone to do hair or makeup (for themselves, others, or a production)? True for "need a makeup artist for my wedding", "ISO hair stylist", "production needs a key MUA", "looking for HMU artist for a shoot". False for: casting calls, auditions, background actors, extras or models (even for films, theater or shoots); requests for photographers, videographers, or photo editing (e.g. face swaps, retouching); providers advertising their own hair or makeup services; questions about products, prices, or opinions; requests for other vendors (florist, dress shop, DJ) even if makeup is mentioned. A photoshoot is only a hair or makeup request if they ask for hair or makeup for it.
+- hiring_for_hair_or_makeup: answer directly: is the author hiring, or looking to hire or get recommendations for, someone to do hair or makeup (for themselves, others, or a production)? True for "need a makeup artist for my wedding", "ISO hair stylist", "production needs a key MUA", "looking for HMU artist for a shoot", everyday hair services ("recs for a haircut", "need a bang trim", "who does good color?"), and agencies or teams hiring hair or makeup artists ("hiring dual hair and makeup artists"). False for: casting calls, auditions, background actors, extras or models (even for films, theater or shoots); requests for photographers, videographers, or photo editing (e.g. face swaps, retouching); providers advertising their own hair or makeup services; questions about products, prices, or opinions; requests for other vendors (florist, dress shop, DJ) even if makeup is mentioned; people wanting to learn, train or apprentice ("any stylists looking for an apprentice?"); people offering themselves as models ("anyone looking for bride models?"); photographers or businesses selling a shoot or package that already includes a makeup artist. A photoshoot is only a hair or makeup request if they ask for hair or makeup for it.
 - already_has_provider: true if the author says they already have or have booked a provider for this need and isn't looking for another one (e.g. "I have makeup done by a local MUA I always go to", asking what to pay their artist). False if their provider cancelled or they want a different one.
 - author_role: who wrote the post and why.
   "seeking_service": the author (or someone they speak for) wants to hire or find a provider, e.g. a bride asking for hair and makeup recommendations, "ISO hair stylist for my wedding", a production or photographer posting a paid gig for an artist.
@@ -55,7 +55,7 @@ Answer each field carefully:
 - multiple_people: true if it's for more than one person (bridal party, bridesmaids, cast, group, family).
 - paid_production: true if it's paid gig or production work (film, video, photo shoot, theater, brand).
 - event_type: e.g. wedding, engagement photos, prom, film shoot; otherwise null.
-- event_date: the date or timeframe as the post states it, otherwise null. event_date_iso: your best resolution to YYYY-MM-DD, or null. Resolve relative dates ("this Saturday", "next weekend") from when the post was written ("Posted at"), not from today.
+- event_date: the date or timeframe as the post states it, otherwise null. event_date_iso: your best resolution to YYYY-MM-DD, or null. Resolve relative dates ("this Saturday", "next weekend") from when the post was written ("Posted at"), not from today. event_time: the time of day as the post states it ("8am", "12:30–2:30pm", "around 2 pm"), otherwise null.
 - summary: one short sentence describing what the AUTHOR wants or is doing. For providers advertising, say so, e.g. "Makeup artist advertising two open Saturday dates." For requests, e.g. "Bride needs hair and makeup for her and 5 bridesmaids on June 14 in Lehi."
 - notes: one short sentence on anything notable (budget, urgency, unusual details).`;
 }
@@ -87,6 +87,7 @@ function responseSchema(settings: BusinessSettings) {
       "event_type",
       "event_date",
       "event_date_iso",
+      "event_time",
       "notes",
     ],
     properties: {
@@ -110,6 +111,7 @@ function responseSchema(settings: BusinessSettings) {
       event_type: { ...nullableString, description: "e.g. wedding, engagement photos, prom, film shoot" },
       event_date: nullableString,
       event_date_iso: nullableString,
+      event_time: nullableString,
       notes: { type: "string" },
     },
   };
@@ -136,6 +138,7 @@ const analysisSchema = z.object({
   event_type: z.string().nullable(),
   event_date: z.string().nullable(),
   event_date_iso: z.string().nullable(),
+  event_time: z.string().nullable().catch(null),
   notes: z.string().catch(""),
 });
 
@@ -144,7 +147,9 @@ type Facts = z.infer<typeof analysisSchema>;
 /** Hair and makeup wording, beyond the business's keywords: slang and phrasings people use. */
 const HAIR_MAKEUP_TERMS = [
   "hmu", "hmua", "mua", "makeup", "make up", "makeup artist", "hair", "hair stylist", "hairstylist", "hairdresser",
-  "updo", "blowout", "braids", "curls", "lashes", "glam", "glam squad", "beauty team", "sfx", "special effects",
+  "updo", "blowout", "braids", "curls", "lashes", "glam",
+  // everyday hair services count too
+  "haircut", "hair cut", "bang trim", "hair color", "highlights", "balayage", "hair stylists", "glam squad", "beauty team", "sfx", "special effects",
   "prosthetics", "face paint", "do my face", "do her face", "do our faces", "face done", "faces done", "face beat",
   "bridal look", "bridal looks", "=look", "=looks", "maquillaje", "maquillista", "peinado",
   // wedding slang for hair and makeup
@@ -187,6 +192,8 @@ export function scoreLead(
   >,
   locationTier: Facts["location_tier"],
   miles: number | null,
+  /** Past the service radius but within the travel radius: counts, a little below in-radius. */
+  inTravelArea = false,
 ): { score: number; breakdown: string } {
   const intent = { hire_now: 40, asking_recommendations: 38, considering: 22, none: 0 }[facts.intent];
 
@@ -200,7 +207,7 @@ export function scoreLead(
   if (locationTier === "priority") location = 20;
   else if (locationTier === "service_area") location = miles === null ? 14 : miles <= 30 ? 18 : miles <= 60 ? 16 : miles <= 100 ? 14 : 12;
   else if (locationTier === "unknown") location = 9;
-  else location = facts.open_to_travel ? 7 : 2;
+  else location = inTravelArea ? 10 : facts.open_to_travel ? 7 : 2;
 
   const timing = Math.min(15, 5 + (facts.has_specific_date ? 5 : 0) + (facts.multiple_people || facts.paid_production ? 5 : 0));
 
@@ -264,6 +271,8 @@ export async function classifyPost(
     if (miles > settings.service_radius_miles) locationTier = "outside";
     else if (locationTier === "outside" || locationTier === "unknown") locationTier = "service_area";
   }
+  // Farther places the business travels to (settings.travel_radius_miles) still count.
+  const inTravelArea = locationTier === "outside" && miles !== null && miles <= (settings.travel_radius_miles ?? 0);
 
   // A lead must be someone looking for a service (not a provider advertising), with a real
   // request, that the model judged a fit, in the area (or asking for someone to travel).
@@ -293,12 +302,13 @@ export async function classifyPost(
   else if (facts.already_has_provider && !quotedRequest) reasons.push("Already has a provider; not looking for another");
   else if (facts.intent === "none") reasons.push("No request to hire anyone");
   else if (!facts.is_legitimate) reasons.push("Not a fit for this business");
-  if (locationTier === "outside" && !facts.open_to_travel) reasons.push("Outside the service area");
+  if (locationTier === "outside" && !inTravelArea && !facts.open_to_travel) reasons.push("Outside the service area");
   const isLegitimate = reasons.length === 0;
 
-  const { score, breakdown } = scoreLead({ ...facts, service_category: service }, locationTier, miles);
+  const { score, breakdown } = scoreLead({ ...facts, service_category: service }, locationTier, miles, inTravelArea);
   const home = settings.home_location?.split(",")[0];
-  const distanceNote = miles !== null ? ` About ${Math.round(miles)} miles from ${home}.` : "";
+  const distanceNote =
+    miles !== null ? ` About ${Math.round(miles)} miles from ${home}${inTravelArea ? " (travel area)" : ""}.` : "";
 
 
 
@@ -327,6 +337,7 @@ export async function classifyPost(
       hiring_for_hair_or_makeup: facts.hiring_for_hair_or_makeup,
       hair_makeup_quote: raw.hair_makeup_quote,
       open_to_travel: facts.open_to_travel,
+      event_time: facts.event_time,
     },
   } as LeadAnalysis;
 }

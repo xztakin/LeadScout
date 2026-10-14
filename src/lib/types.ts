@@ -17,6 +17,8 @@ export interface BusinessSettings {
   business_type: string | null;
   home_location: string | null;
   service_radius_miles: number;
+  /** Requests beyond the service radius but within this many miles still count (scored lower). 0 = off. */
+  travel_radius_miles: number;
   priority_locations: string[];
   services_offered: string[];
   business_description: string | null;

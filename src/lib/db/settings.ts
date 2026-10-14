@@ -14,7 +14,7 @@ const LIST_COLUMNS = [
 ];
 
 const SETTINGS_COLUMNS = [
-  "business_name", "website", "business_type", "home_location", "service_radius_miles",
+  "business_name", "website", "business_type", "home_location", "service_radius_miles", "travel_radius_miles",
   "business_description", "response_style", "min_lead_score", "notify_threshold", "lead_rules",
   "job_search_location", "updated_at", ...LIST_COLUMNS,
 ];

@@ -1,5 +1,4 @@
 import "server-only";
-import { env } from "@/lib/env";
 import type { BusinessSettings, Lead } from "@/lib/types";
 import { recordNotification } from "@/lib/db/notifications";
 import { reportProblem, reportRecovered } from "@/lib/ops-alerts";
@@ -71,9 +70,23 @@ function leadNotification(lead: Lead): LeadNotification {
     postExcerpt: lead.post_text.length > 280 ? `${lead.post_text.slice(0, 277)}...` : lead.post_text,
     suggestedResponse: lead.ai_response,
     postUrl: lead.url,
-    dashboardUrl: env.appUrl(),
+    location: lead.location?.trim() || null,
+    when: leadWhen(lead),
     source: lead.source_channel ? `${lead.source} (${lead.source_channel})` : lead.source,
   };
+}
+
+/** The event's date/time as the post states it, else the resolved date ("Sat, Oct 24"), else null. */
+function leadWhen(lead: Lead): string | null {
+  const pretty = (iso: string) =>
+    new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
+  const stated = lead.event_date?.trim() ?? "";
+  // The date as the post says it ("Oct. 24th"), unless the AI only gave a bare 2026-10-24.
+  const date = stated && !/^\d{4}-\d{2}-\d{2}$/.test(stated) ? stated : lead.event_date_iso ? pretty(lead.event_date_iso) : stated;
+  // The time of day, kept in the stored analysis (posts analyzed before it existed don't have it).
+  const time = ((lead.analysis as { event_time?: string | null } | null)?.event_time ?? "").trim();
+  const when = [date, time && !date.toLowerCase().includes(time.toLowerCase()) ? time : ""].filter(Boolean).join(", ");
+  return when || null;
 }
 
 export interface SendResult {
@@ -94,7 +107,8 @@ export function sendTestNotification(): Promise<SendResult[]> {
       "Hi all! Looking for a makeup artist for my wedding on June 14 in Lehi, me + 4 bridesmaids. Any recommendations?",
     suggestedResponse: "This is where the suggested reply goes. If you can read this, Discord notifications work.",
     postUrl: null,
-    dashboardUrl: env.appUrl(),
+    location: "Lehi",
+    when: "June 14",
     source: "LeadScout test",
   });
 }

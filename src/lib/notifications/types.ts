@@ -5,7 +5,10 @@ export interface LeadNotification {
   postExcerpt: string;
   suggestedResponse: string | null;
   postUrl: string | null;
-  dashboardUrl: string;
+  /** Where the job is, as the post says it (e.g. "Toquerville"), when it says. */
+  location: string | null;
+  /** When it is, as the post says it (e.g. "Oct 24, 12:30–2:30pm"), when it says. */
+  when: string | null;
   source: string;
 }
 
@@ -21,11 +24,12 @@ export function formatNotification(n: LeadNotification): string {
   return [
     `New lead (score ${n.score}) from ${n.source}`,
     n.summary,
+    n.location ? `Where: ${n.location}` : null,
+    n.when ? `When: ${n.when}` : null,
     "",
     `"${n.postExcerpt}"`,
     n.suggestedResponse ? `\nSuggested response:\n${n.suggestedResponse}` : null,
     n.postUrl ? `\nPost: ${n.postUrl}` : null,
-    `Dashboard: ${n.dashboardUrl}`,
   ]
     .filter((line): line is string => line !== null)
     .join("\n");

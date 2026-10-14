@@ -14,6 +14,7 @@ const settingsBody = z.object({
   business_type: optionalText,
   home_location: optionalText,
   service_radius_miles: z.number().int().min(1).max(500),
+  travel_radius_miles: z.number().int().min(0).max(1500),
   priority_locations: stringList,
   services_offered: stringList.min(1, "Add at least one service"),
   business_description: optionalText,

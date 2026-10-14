@@ -13,6 +13,8 @@ const truncate = (text: string, max: number) => (text.length > max ? `${text.sli
 /** Builds a Discord message with the lead as an embed. */
 export function discordPayload(n: LeadNotification) {
   const fields = [
+    n.location && { name: "Where", value: truncate(n.location, 200), inline: true },
+    n.when && { name: "When", value: truncate(n.when, 200), inline: true },
     { name: "Post", value: truncate(n.postExcerpt, 1024) },
     // A code block makes the reply easy to copy exactly, including on mobile.
     n.suggestedResponse && { name: "Suggested response", value: `\`\`\`\n${truncate(n.suggestedResponse, 1000)}\n\`\`\`` },
@@ -26,7 +28,7 @@ export function discordPayload(n: LeadNotification) {
       {
         title: truncate(`Lead score ${n.score}: ${n.summary || "New lead"}`, 256),
         url: n.postUrl ?? undefined,
-        description: `From ${truncate(n.source, 200)} · [Open dashboard](${n.dashboardUrl})`,
+        description: `From ${truncate(n.source, 200)}`,
         color: n.score >= 85 ? 0x059669 : n.score >= 70 ? 0x10b981 : 0xf59e0b,
         fields,
         timestamp: new Date().toISOString(),
@@ -116,12 +118,13 @@ export function emailMessage(n: LeadNotification) {
   const subject = truncate(`New lead (${n.score}): ${n.summary || "New lead"}`, 140);
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:15px;line-height:1.45;color:#1c1917;max-width:600px">
   <p style="margin:0 0 4px"><strong>Lead score ${n.score}</strong> · from ${escapeHtml(n.source)}</p>
-  <p style="margin:0 0 16px">${escapeHtml(n.summary)}</p>
+  <p style="margin:0 0 ${n.location || n.when ? 4 : 16}px">${escapeHtml(n.summary)}</p>
+  ${n.location || n.when ? `<p style="margin:0 0 16px;color:#44403c">${[n.location && `📍 ${escapeHtml(n.location)}`, n.when && `📅 ${escapeHtml(n.when)}`].filter(Boolean).join(" &nbsp;·&nbsp; ")}</p>` : ""}
   <p style="margin:0 0 4px;color:#57534e;font-size:13px">Post</p>
   <blockquote style="margin:0 0 16px;padding:8px 12px;border-left:3px solid #d6d3d1;color:#44403c">${escapeHtml(n.postExcerpt).replace(/\n/g, "<br>")}</blockquote>
   ${n.suggestedResponse ? `<p style="margin:0 0 4px;color:#57534e;font-size:13px">Suggested response</p>
   <p style="margin:0 0 16px;padding:10px 12px;background:#fdf2f8;border-radius:6px">${escapeHtml(n.suggestedResponse)}</p>` : ""}
-  <p style="margin:0">${n.postUrl ? `<a href="${escapeHtml(n.postUrl)}">Open the post</a> · ` : ""}<a href="${escapeHtml(n.dashboardUrl)}">Open LeadScout</a></p>
+  ${n.postUrl ? `<p style="margin:0"><a href="${escapeHtml(n.postUrl)}">Open the post</a></p>` : ""}
 </div>`;
   return { subject, text: formatNotification(n), html };
 }

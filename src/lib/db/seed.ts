@@ -5,6 +5,7 @@ export const seedSettings = {
   business_type: "Freelance hair and makeup artist",
   home_location: "American Fork, Utah",
   service_radius_miles: 45,
+  travel_radius_miles: 0,
   priority_locations: [
     "American Fork",
     "Lehi",
