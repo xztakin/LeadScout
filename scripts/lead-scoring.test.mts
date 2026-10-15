@@ -36,6 +36,9 @@ const cases: [string, boolean, string][] = [
   ["HMU for vampire shoot", true, "Looking for HMU artist for this saturday shoot 6pm in Sandy in Photopia studio. Halloween Vampire shoot. Some compensation is available. Please see the earlier shoots for ideas and the link to pinintrest for inspirations."],
   // A photographer hiring HMU is a client: their "DM me your portfolio and rates" isn't an ad.
   ["photographer hiring HMU", true, "LOOKING FOR A HAIR & MAKEUP ARTIST | HEBER, UT I'm looking for a talented hair & makeup artist to work with me on acting and branding headshot sessions. Ideally, I'd love to find someone available for multiple shoots each month. Sessions are typically 2-3 looks, starting with a natural, camera-ready base and making subtle changes to suggest different character/branding types. Rate: $150-$250 per session, depending on experience and services. If interested, please DM me your portfolio and rates. I'd love to connect!"],
+  // Missed in the Oct 15 audit: holiday face makeup and hair color, neither in the term list then.
+  ["Dia de los Muertos makeup", true, "ISO a dia de Los muertos artist for a wedding guest (me) please post your Instagram and prices! I'm located in taylorsville but I'm willing to travel up to an hour"],
+  ["colorist for wedding", true, "I'm looking for an experienced colorist that can help me get back to brown for my wedding for a reasonable price! It's really important so it has to be done well! Thanks"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;
