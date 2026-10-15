@@ -35,7 +35,7 @@ const lookbackDays = () => Math.max(1, Number(process.env.FACEBOOK_LOOKBACK_DAYS
 const maxScrolls = () => Math.min(100, Math.max(1, Number(process.env.FACEBOOK_MAX_SCROLLS || 50)));
 /** How many groups to read at once (separate tabs, same login). More is faster but busier-looking. */
 const groupConcurrency = () => Math.min(4, Math.max(1, Number(process.env.FACEBOOK_GROUP_CONCURRENCY || 2)));
-const groupDelayMs = () => Math.max(5, Number(process.env.FACEBOOK_GROUP_DELAY_SECONDS || 5)) * 1000;
+export const groupDelayMs = () => Math.max(5, Number(process.env.FACEBOOK_GROUP_DELAY_SECONDS || 5)) * 1000;
 
 interface ExtractedPost {
   text: string;

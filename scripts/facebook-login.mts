@@ -11,14 +11,14 @@ const context = await openFacebookBrowser(profileDir, false);
 const page = context.pages()[0] ?? (await context.newPage());
 
 // Was Facebook scanning paused or failing? Then a successful login is the fix: say so.
-const wasBroken = facebookVerificationRequired(profileDir) || problemIsOpen("source:facebook-groups");
+const wasBroken = facebookVerificationRequired(profileDir) || problemIsOpen("source:facebook-groups") || problemIsOpen("source:facebook-notifications");
 const loggedIn = await waitForManualLogin(context, page, profileDir).catch(() => false);
 await context.close().catch(() => {});
 
 if (loggedIn && wasBroken) {
   // Make the Facebook source due now (not after its hourly limit), and ask the running app to scan
   // so the fix is confirmed right away. The app posts "✅ Resolved" once the groups are read.
-  db().prepare("update source_state set last_run_at = null, last_error = null where source_id = 'facebook-groups'").run();
+  db().prepare("update source_state set last_run_at = null, last_error = null where source_id in ('facebook-groups', 'facebook-notifications')").run();
   await postOpsAlert(
     "✅ **Facebook login fixed.** Facebook group scans are resuming now; another ✅ will follow here once the groups have been read.",
   );

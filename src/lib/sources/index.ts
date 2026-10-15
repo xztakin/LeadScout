@@ -11,19 +11,44 @@ import type { AutomatedLeadSource, ManualLeadSource } from "./types";
 const manualSources: ManualLeadSource<never>[] = [facebookManualSource];
 
 export async function automatedSources(): Promise<AutomatedLeadSource[]> {
-  const [{ rssSource }, { redditSource }, { facebookGroupsSource }, { facebookEmailSource }, { utahFilmSource }] = await Promise.all([
+  const [
+    { rssSource },
+    { redditSource },
+    { facebookGroupsSource },
+    { facebookNotificationsSource },
+    { facebookEmailSource },
+    { utahFilmSource },
+  ] = await Promise.all([
     import("./rss"),
     import("./reddit"),
     import("./facebook-groups"),
+    import("./facebook-notifications"),
     import("./facebook-email"),
     import("./utah-film"),
   ]);
-  return [facebookEmailSource, facebookGroupsSource, redditSource, rssSource, utahFilmSource];
+  // Notifications first: they point at groups with new posts, which are read before the regular group scan.
+  return [
+    facebookEmailSource,
+    facebookNotificationsSource,
+    facebookGroupsSource,
+    redditSource,
+    rssSource,
+    utahFilmSource,
+  ];
 }
 
-export function getManualSource(id: string): ManualLeadSource<unknown> | undefined {
-  return manualSources.find((source) => source.id === id) as ManualLeadSource<unknown> | undefined;
+export function getManualSource(
+  id: string,
+): ManualLeadSource<unknown> | undefined {
+  return manualSources.find((source) => source.id === id) as
+    ManualLeadSource<unknown> | undefined;
 }
 
-export type { AutomatedLeadSource, LeadSource, ManualLeadSource, RawPost, ScanResult } from "./types";
+export type {
+  AutomatedLeadSource,
+  LeadSource,
+  ManualLeadSource,
+  RawPost,
+  ScanResult,
+} from "./types";
 export { SourceInputError } from "./types";
