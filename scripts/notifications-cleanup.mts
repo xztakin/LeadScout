@@ -37,8 +37,9 @@ const settings = await getSettings();
 interface LeadRow {
   id: string; url: string | null; external_id: string; post_text: string; summary: string | null; posted_at: string | null;
   created_at: string; event_date_iso: string | null; status: string; is_legitimate: number; lead_score: number;
+  review: string | null;
 }
-const leads = db().prepare("select id, url, external_id, post_text, summary, posted_at, created_at, event_date_iso, status, is_legitimate, lead_score from leads").all() as LeadRow[];
+const leads = db().prepare("select id, url, external_id, post_text, summary, posted_at, created_at, event_date_iso, status, is_legitimate, lead_score, review from leads").all() as LeadRow[];
 const normalizeUrl = (url: string) =>
   url.toLowerCase().replace(/^https?:\/\/(www\.|m\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
 const byUrl = new Map<string, LeadRow>();
@@ -55,8 +56,14 @@ function removalReason(lead: LeadRow | undefined): string | null {
   return null;
 }
 
-/** Good current leads that should have an alert. */
-const alertable = leads.filter((l) => l.status === "new" && l.lead_score >= settings.notify_threshold && removalReason(l) === null);
+/**
+ * Good current leads that should have an alert. Rejections you corrected to leads count whatever their
+ * score (a correction only raises the score to the dashboard minimum, below the alert threshold).
+ */
+const confirmedByYou = (l: LeadRow) => l.review === "wrong" && l.is_legitimate === 1;
+const alertable = leads.filter(
+  (l) => l.status === "new" && (l.lead_score >= settings.notify_threshold || confirmedByYou(l)) && removalReason(l) === null,
+);
 
 interface Alert { ref: string; date: string; url: string | null; lead?: LeadRow; reason: string | null }
 
