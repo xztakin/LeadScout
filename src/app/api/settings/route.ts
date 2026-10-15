@@ -29,7 +29,7 @@ const settingsBody = z.object({
   job_search_location: optionalText,
   facebook_groups: z
     .array(z.string().trim().regex(/^https:\/\/(www\.|m\.)?facebook\.com\/groups\/[^/?#]+/i, "Each Facebook group must be a facebook.com/groups/... URL"))
-    .max(30),
+    .max(150), // tiered scanning (hot/warm/cold) keeps a long list manageable
 });
 
 export async function GET() {

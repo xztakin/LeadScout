@@ -170,6 +170,18 @@ function groupBaseUrl(raw: string): { base: string; slug: string } {
   return { base: `https://www.facebook.com/groups/${match[1]}/`, slug: match[1] };
 }
 
+/**
+ * The group's name: the heading in the page's main area. (The first h1 on the page can be another
+ * panel's, e.g. "Notifications" when that panel is open.)
+ */
+async function groupHeading(page: Page, fallback: string): Promise<string> {
+  for (const selector of ['[role="main"] h1', "h1"]) {
+    const text = (await page.locator(selector).first().textContent({ timeout: 3000 }).catch(() => null))?.trim();
+    if (text && !/^notifications$/i.test(text)) return text;
+  }
+  return fallback;
+}
+
 function assertLoggedIn(page: Page) {
   if (/\/(login|checkpoint|two_step_verification)|login\.php/.test(page.url())) {
     throw new FacebookSessionError(
@@ -202,13 +214,13 @@ export async function readGroup(
     // pending, with a Resume button) instead of failing on it every run.
     const main = (await page.locator('[role="main"]').first().innerText({ timeout: 3000 }).catch(() => "")) || "";
     if (/Cancel request/i.test(main)) {
-      const name = (await page.locator("h1").first().textContent().catch(() => null))?.trim() || slug;
-      skipFacebookGroup({ name, url: `${base}/`, reason: "Join request pending. Resume scanning once approved." });
+      const name = await groupHeading(page, slug);
+      skipFacebookGroup({ name, url: base, reason: "Join request pending. Resume scanning once approved." });
       throw new Error(`Join request to "${name}" is still pending; skipping this group until you resume it on the dashboard.`);
     }
     throw new Error("No post feed found (not a member of this group, or Facebook's layout changed).");
   }
-  const groupName = (await page.locator("h1").first().textContent().catch(() => null))?.trim() || slug;
+  const groupName = await groupHeading(page, slug);
 
   const days = lookbackDays();
   const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;

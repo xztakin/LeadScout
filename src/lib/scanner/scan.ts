@@ -202,7 +202,10 @@ async function scanSource(
     // A failed run (e.g. the browser couldn't start) is retried sooner than a successful one is repeated.
     const failed = Boolean(state.last_error) && state.last_success_at !== state.last_run_at;
     const minutes = failed ? Math.min(source.minIntervalMinutes, RETRY_AFTER_FAILURE_MINUTES) : source.minIntervalMinutes;
-    const nextRun = Date.parse(state.last_run_at) + minutes * 60 * 1000;
+    // Scans start on a fixed clock, and last_run_at is stamped a little after the slot starts: a
+    // little grace (up to 5 min) keeps a source due at :20 from slipping to the next slot.
+    const graceMs = Math.min(5, minutes / 4) * 60 * 1000;
+    const nextRun = Date.parse(state.last_run_at) + minutes * 60 * 1000 - graceMs;
     if (Date.now() < nextRun) {
       const time = new Date(nextRun).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       const why = failed ? `last run failed; retrying after ${time}` : `ran recently; runs at most every ${source.minIntervalMinutes} min, next after ${time}`;

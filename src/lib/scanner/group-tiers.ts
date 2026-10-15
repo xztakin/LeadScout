@@ -19,9 +19,9 @@ import { channelStats, type ChannelStats } from "@/lib/db/channel-stats";
 
 export type Tier = "hot" | "warm" | "cold";
 
-/** The Facebook source's base interval (FACEBOOK_SCAN_INTERVAL_MINUTES, min 30, default 60) = the hot tier's. */
+/** The Facebook source's base interval (FACEBOOK_SCAN_INTERVAL_MINUTES, min 15, default 60) = the hot tier's. */
 export function facebookBaseMinutes(): number {
-  return Math.max(30, Number(process.env.FACEBOOK_SCAN_INTERVAL_MINUTES || 60));
+  return Math.max(15, Number(process.env.FACEBOOK_SCAN_INTERVAL_MINUTES || 60));
 }
 
 export interface RankedChannel extends ChannelStats {

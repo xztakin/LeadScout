@@ -6,8 +6,11 @@ import { runScan, runSourceNow } from "./scan";
 /**
  * Repeating scans inside the Next.js server process. Off until started: either with the `--scan`
  * flag (`npm start -- --scan`, which sets LEADSCOUT_AUTO_SCAN=true) or the dashboard's Start button.
- * The interval is SCAN_INTERVAL_MINUTES (default 15). On serverless hosts, call /api/scan from a
- * cron job instead.
+ * Scans start on a fixed clock every SCAN_INTERVAL_MINUTES (default 15), e.g. :00, :10, :20 for 10,
+ * however long the last scan took; a slot that comes while a scan is still running is skipped. Each
+ * source's own minimum gap (e.g. FACEBOOK_SCAN_INTERVAL_MINUTES) decides whether it runs in a slot,
+ * so those work best as multiples of this interval. On serverless hosts, call /api/scan from a cron
+ * job instead.
  */
 
 const DEFAULT_MINUTES = 15;
@@ -46,6 +49,12 @@ export function scanIntervalMinutes(): number {
 
 async function tick() {
   if (!state.timer) return; // stopped while waiting
+  // Book the next slot first, so a long scan doesn't push the clock back.
+  schedule();
+  if (state.scanning) {
+    console.log("[scan] previous scan still running; skipping this slot");
+    return;
+  }
   state.scanning = true;
   state.lastRunAt = new Date().toISOString();
   try {
@@ -57,15 +66,15 @@ async function tick() {
   } finally {
     state.scanning = false;
   }
-  schedule();
 }
 
-/** Waits a full interval after each scan finishes, so long scans never overlap. */
+/** Sets the timer for the next slot on the clock: the next whole multiple of the interval. */
 function schedule() {
   if (!state.timer) return;
   const ms = scanIntervalMinutes() * 60 * 1000;
-  state.nextRunAt = new Date(Date.now() + ms).toISOString();
-  state.timer = setTimeout(tick, ms);
+  const next = (Math.floor(Date.now() / ms) + 1) * ms;
+  state.nextRunAt = new Date(next).toISOString();
+  state.timer = setTimeout(tick, next - Date.now());
 }
 
 export function schedulerStatus(): SchedulerStatus {
