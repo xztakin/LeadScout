@@ -29,12 +29,16 @@ const APP_BINARY = path.join(APP, "Contents", "MacOS", "LeadScout");
 const LOG_DIR = path.join(ROOT, "data", "logs");
 const LOG_FILE = path.join(LOG_DIR, "leadscout.log");
 const DOMAIN = `gui/${process.getuid()}`;
+// Tells the launcher (scripts/run.mjs) that the coming stop is a reinstall, so the alerts channel
+// gets one "restarted to apply an update" line instead of "stopped" + "started".
+const RESTART_MARKER = path.join(ROOT, "data", ".leadscout-restarting");
 
 const [command = "status", ...flags] = process.argv.slice(2);
 
 if (process.platform !== "darwin") fail("This sets up a macOS background service; on Linux see DEPLOY.md.");
 
 function fail(message) {
+  rmSync(RESTART_MARKER, { force: true });
   console.error(message);
   process.exit(1);
 }
@@ -92,6 +96,10 @@ function install() {
 
   // Replace an older install, but don't start a second copy next to one you started by hand.
   const wasLoaded = loaded(SERVER);
+  if (wasLoaded) {
+    mkdirSync(path.dirname(RESTART_MARKER), { recursive: true });
+    writeFileSync(RESTART_MARKER, String(Date.now()));
+  }
   unload(SERVER);
   unload(TRAY);
   // The old instance takes a few seconds to shut down (it stops Next.js, then Ollama): wait for it

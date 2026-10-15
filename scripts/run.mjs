@@ -30,6 +30,17 @@ const LOG_FILE = process.env.LEADSCOUT_LOG_FILE || null;
 // Set for the macOS background service (scripts/macos-service.mjs), not for `npm run dev` in a terminal.
 const SERVICE = Boolean(LOG_FILE);
 const MAX_LOG_BYTES = 10 * 1024 * 1024;
+// Written by `npm run service:install` just before it restarts the service (see macos-service.mjs).
+const RESTART_MARKER = path.join(process.cwd(), "data", ".leadscout-restarting");
+/** When the reinstall that's restarting us began, if one did in the last 5 minutes. */
+function restartingSince() {
+  try {
+    const at = Number(readFileSync(RESTART_MARKER, "utf8"));
+    return Date.now() - at < 5 * 60 * 1000 ? at : null;
+  } catch {
+    return null;
+  }
+}
 let logFd = null;
 let logBytes = 0;
 let partialLine = "";
@@ -209,7 +220,10 @@ async function main() {
     process.on(signal, () =>
       shutdown(
         signal === "SIGINT" ? 130 : 143,
-        SERVICE ? "🔴 **LeadScout stopped** (Stop from the menu, logging out, or the Mac shutting down). No scans until it starts again." : null,
+        // A reinstall restarts right away and says so when it's back up; no "stopped" alert for it.
+        SERVICE && !restartingSince()
+          ? "🔴 **LeadScout stopped** (Stop from the menu, logging out, or the Mac shutting down). No scans until it starts again."
+          : null,
       ),
     );
   }
@@ -326,7 +340,16 @@ async function main() {
   const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   // stdin isn't shared: Next.js runs in its own process group, and a background group reading the
   // terminal would be suspended. Output still goes to this terminal.
-  if (SERVICE) void opsAlert(`🟢 **LeadScout started**${process.env.LEADSCOUT_AUTO_SCAN === "true" ? " with the scanning bot on" : " (scanning bot off)"}.`);
+  if (SERVICE) {
+    const bot = process.env.LEADSCOUT_AUTO_SCAN === "true" ? "scanning bot on" : "scanning bot off";
+    const since = restartingSince();
+    rmSync(RESTART_MARKER, { force: true });
+    void opsAlert(
+      since
+        ? `🔄 **LeadScout restarted to apply an update** (down ${Math.max(1, Math.round((Date.now() - since) / 1000))}s, ${bot}).`
+        : `🟢 **LeadScout started** with the ${bot}.`,
+    );
+  }
   const nextChild = startChild("Next.js", process.execPath, [nextBin, mode, ...nextArgs], {
     stdio: ["ignore", LOG_FILE ? "pipe" : "inherit", LOG_FILE ? "pipe" : "inherit"],
   });
