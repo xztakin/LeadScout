@@ -39,6 +39,9 @@ const cases: [string, boolean, string][] = [
   // Missed in the Oct 15 audit: holiday face makeup and hair color, neither in the term list then.
   ["Dia de los Muertos makeup", true, "ISO a dia de Los muertos artist for a wedding guest (me) please post your Instagram and prices! I'm located in taylorsville but I'm willing to travel up to an hour"],
   ["colorist for wedding", true, "I'm looking for an experienced colorist that can help me get back to brown for my wedding for a reasonable price! It's really important so it has to be done well! Thanks"],
+  // A barber asking the group "who needs a haircut?" is advertising (Oct 15, Utah Barber Network).
+  ["who needs a haircut", false, "Who needs a haircut?"],
+  ["anyone want makeup done", false, "Anyone want their makeup done for Halloween? I have openings Saturday in Lehi!"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

@@ -293,6 +293,11 @@ export async function classifyPost(
     facts.author_role = "seeking_service";
     if (facts.intent === "none") facts.intent = "hire_now";
   }
+  // "Who needs a haircut?" / "Anyone want their makeup done?" asks the group who wants the author's
+  // service: an offer, even though it contains "needs a". Unless they also ask for someone themselves.
+  const askingWhoWants = /\b(who|anyone|any ?body|does anyone)\s+(else\s+)?(needs?|wants?)\b/i.test(post.text);
+  const ownRequest = /\b(i|we)\s+(need|want|am looking|are looking|'m looking|'re looking)\b|\b(looking for|in search of|iso)\b/i.test(post.text);
+  if (askingWhoWants && !ownRequest) facts.author_role = "offering_service";
   const reasons: string[] = [];
   // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
   if (eventHasPassed(post.text, isoDate, post.postedAt ?? null, now)) reasons.push("The event date has already passed");
