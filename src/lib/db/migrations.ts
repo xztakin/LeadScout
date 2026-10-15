@@ -356,4 +356,14 @@ export const migrations: { id: number; name: string; sql: string }[] = [
       alter table business_settings add column travel_radius_miles integer not null default 0;
     `,
   },
+  {
+    id: 15,
+    name: "audited_at",
+    sql: `
+      -- When a post's label was last checked in a manual database audit (null = never), so later
+      -- audits only look at new posts. Separate from leads.reviewed_at (a review on the audit page).
+      alter table posts add column audited_at text;
+      alter table leads add column audited_at text;
+    `,
+  },
 ];
