@@ -72,7 +72,9 @@ async function tick() {
 function schedule() {
   if (!state.timer) return;
   const ms = scanIntervalMinutes() * 60 * 1000;
-  const next = (Math.floor(Date.now() / ms) + 1) * ms;
+  // Timers can fire a few ms early (e.g. 8:09:59.995 for the 8:10 slot): count from a second later,
+  // so the slot that's just starting isn't booked a second time.
+  const next = (Math.floor((Date.now() + 1000) / ms) + 1) * ms;
   state.nextRunAt = new Date(next).toISOString();
   state.timer = setTimeout(tick, next - Date.now());
 }

@@ -149,7 +149,7 @@ const HAIR_MAKEUP_TERMS = [
   "hmu", "hmua", "mua", "makeup", "make up", "makeup artist", "hair", "hair stylist", "hairstylist", "hairdresser",
   "updo", "blowout", "braids", "curls", "lashes", "glam",
   // everyday hair services count too
-  "haircut", "hair cut", "bang trim", "hair color", "highlights", "balayage", "hair stylists", "colorist", "hair colorist", "hair dye", "wash and style", "wash & style", "style my hair", "wig", "wigs", "glam squad", "beauty team", "sfx", "special effects",
+  "haircut", "hair cut", "bang trim", "hair color", "highlights", "balayage", "hair stylists", "colorist", "hair colorist", "hair dye", "wash and style", "wash & style", "style my hair", "wig", "wigs", "taper fade", "fade", "barber", "braider", "glam squad", "beauty team", "sfx", "special effects",
   "prosthetics", "face paint", "do my face", "do her face", "do our faces", "face done", "faces done", "face beat",
   "bridal look", "bridal looks", "=look", "=looks", "maquillaje", "maquillista", "peinado",
   // wedding slang for hair and makeup
@@ -162,16 +162,38 @@ const HAIR_MAKEUP_TERMS = [
 ];
 
 /**
+ * Hair and makeup services (not products): when the model's request quote names one of these, the
+ * author is asking for that service even if the model answered "no" (it missed "where to get my
+ * baby's first hair cut"). Narrower than HAIR_MAKEUP_TERMS so "looking for a makeup bag" doesn't count.
+ */
+const HAIR_MAKEUP_SERVICES = [
+  "makeup artist", "mua", "hmua", "hmu", "hair stylist", "hairstylist", "hairdresser", "colorist",
+  "haircut", "hair cut", "bang trim", "hair trim", "updo", "blowout", "barber", "braider", "taper fade", "do my makeup", "do my hair",
+];
+
+/**
+ * True if one sentence of the post both asks for something and names a hair or makeup service, e.g.
+ * "I need recommendations on where to get my baby's first hair cut!" A backstop for when the model
+ * extracts nothing at all from a plain request like that.
+ */
+function sentenceAsksForService(text: string): boolean {
+  const ask =
+    /\b(looking for|in search of|iso|anyone know|recommend\w*|recs?|suggestions?|where (can|do|should) (i|we) (get|go|find)|where to (get|go|find)|need (a|an|someone|somebody)|who (does|can do))\b/i;
+  const services = phraseMatcher(HAIR_MAKEUP_SERVICES);
+  return text.split(/(?<=[.!?\n])\s+/).some((sentence) => ask.test(sentence) && services.test(sentence));
+}
+
+/**
  * True if the model's quote (a) actually appears in the post, so it isn't invented, and (b) actually
  * mentions hair or makeup (the business's keywords or HAIR_MAKEUP_TERMS, typo-tolerant).
  */
-function quoteMentionsHairOrMakeup(quote: string | null, postText: string, settings: BusinessSettings): boolean {
+function quoteMentionsHairOrMakeup(quote: string | null, postText: string, settings: BusinessSettings, terms?: string[]): boolean {
   if (!quote?.trim()) return false;
   const postWords = new Set(normalizeWords(postText));
   const quoteWords = normalizeWords(quote);
   const inPost = quoteWords.length > 0 && quoteWords.filter((w) => postWords.has(w)).length / quoteWords.length >= 0.8;
   if (!inPost) return false;
-  return phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(quote);
+  return phraseMatcher(terms ?? [...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(quote);
 }
 
 /** Most points a non-lead can have, so they sort below every real lead. */
@@ -255,8 +277,18 @@ export async function classifyPost(
   const requestWording =
     /\b(looking for|in search of|iso|anyone know|any recommendations|recommendations? for|recommend (a|an|someone)|hiring)\b/i.test(post.text) ||
     /(?<!\b(?:don'?t|dont|do not|not|no)\s+)\bneeds?\s+(a|an|someone|somebody)\b/i.test(post.text);
-  const hasRequest = quotedRequest || (!hasOffer && requestWording);
+  // The yes/no answer alone is too easy to get wrong (it said yes to casting calls and photographer
+  // requests). Require evidence: a quote that is really in the post and really mentions hair or makeup.
+  const requestNamesService =
+    quoteMentionsHairOrMakeup(raw.request_quote, post.text, settings, HAIR_MAKEUP_SERVICES) ||
+    (!hasOffer && raw.author_role !== "offering_service" && sentenceAsksForService(post.text));
+  const hairMakeupEvidence = quoteMentionsHairOrMakeup(raw.hair_makeup_quote, post.text, settings) || requestNamesService;
+  // A verified ask for hair or makeup is a request even without "looking for" wording
+  // ("looking to put together a shoot ... hair/makeup artist").
+  const hairMakeupAsk = (raw.hiring_for_hair_or_makeup || requestNamesService) && hairMakeupEvidence;
+  const hasRequest = quotedRequest || (!hasOffer && (requestWording || hairMakeupAsk));
   const facts: Facts = { ...raw };
+  if (requestNamesService) facts.hiring_for_hair_or_makeup = true;
   if (hasRequest && !hasOffer) facts.author_role = "seeking_service";
   if (hasOffer && !hasRequest) facts.author_role = "offering_service";
   if (!hasRequest) facts.intent = "none";
@@ -279,9 +311,6 @@ export async function classifyPost(
   // A lead must be someone looking for a service (not a provider advertising), with a real
   // request, that the model judged a fit, in the area (or asking for someone to travel).
   const isoDate = facts.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(facts.event_date_iso) ? facts.event_date_iso : null;
-  // The yes/no answer alone is too easy to get wrong (it said yes to casting calls and photographer
-  // requests). Require evidence: a quote that is really in the post and really mentions hair or makeup.
-  const hairMakeupEvidence = quoteMentionsHairOrMakeup(raw.hair_makeup_quote, post.text, settings);
   // A provider of something else (a photographer, planner, production) hiring hair/makeup is a
   // client, not a competitor: the model tends to call them "offering_service" because they mention
   // their own work. Only an offer of hair or makeup itself makes them a competitor.

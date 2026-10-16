@@ -42,6 +42,11 @@ const cases: [string, boolean, string][] = [
   // A barber asking the group "who needs a haircut?" is advertising (Oct 15, Utah Barber Network).
   ["who needs a haircut", false, "Who needs a haircut?"],
   ["anyone want makeup done", false, "Anyone want their makeup done for Halloween? I have openings Saturday in Lehi!"],
+  // Missed in the Oct 15 evening audit.
+  ["baby's first haircut", true, "I need recommendations on where to get my baby's first hair cut! He is almost 10 months but his hair is so long and in his eyes so I guess it's time! We are in Kearns so anywhere in the valley?"],
+  ["taper fade", true, "Hair help!! I am looking for a barber or someone who can do a taper fade!? It will be for me. I want to shave the sides and back and keep the top. I'm out in Herriman"],
+  ["unpaid styled shoot collab", true, "I'm a photographer looking to potentially put together a fun bridal styled shoot in the Lehi area! Thinking of making it a fun, unpaid collab where everyone involved can get some great content. If you're a fellow photographer, couple interested in modeling, florist, hair/makeup artist, or any other wedding vendor, comment below!"],
+  ["stylist offering haircuts", false, "Looking for new clients! I have haircut and color openings this week in Orem, message me to book."],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;
