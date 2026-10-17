@@ -6,6 +6,7 @@ import { listFacebookGroupSkips } from "@/lib/db/facebook-group-skips";
 import { ingestPosts } from "@/lib/pipeline/process";
 import { automatedSources, type AutomatedLeadSource, type RawPost } from "@/lib/sources";
 import { postKeys } from "@/lib/dedup";
+import { preventIdleSleep } from "@/lib/sleep";
 import { prefilterReason } from "./prefilter";
 import { linkPostsToLeads, recordPosts, type PostOutcome } from "@/lib/db/posts";
 import { finishScanRun, finishSourceRun, startScanRun, startSourceRun, type RunTrigger } from "@/lib/db/runs";
@@ -98,9 +99,14 @@ const RETRY_AFTER_FAILURE_MINUTES = 10;
  * → store → notify. Concurrent calls share the in-flight run.
  */
 export function runScan(trigger: RunTrigger = "manual"): Promise<SourceScanSummary[]> {
-  globalForScan.leadScoutScanRunning ??= scanAll(trigger).finally(() => {
-    globalForScan.leadScoutScanRunning = null;
-  });
+  if (!globalForScan.leadScoutScanRunning) {
+    // Keep the Mac from idle-sleeping partway through (the browser freezes and page loads time out).
+    const allowSleep = preventIdleSleep();
+    globalForScan.leadScoutScanRunning = scanAll(trigger).finally(() => {
+      allowSleep();
+      globalForScan.leadScoutScanRunning = null;
+    });
+  }
   return globalForScan.leadScoutScanRunning;
 }
 

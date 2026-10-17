@@ -5,6 +5,7 @@ import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { ensureLoggedIn, facebookCredentials, FacebookSessionError, fbLog, facebookVerificationRequired, markFacebookVerificationRequired } from "./facebook-auth";
 import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "./facebook-browser";
 import { scrollFacebookFeed, pauseToRead } from "./facebook-scroll";
+import { sleepWatch } from "@/lib/sleep";
 import { skipFacebookGroup } from "@/lib/db/facebook-group-skips";
 import { postDatePoints, recordChannelScan, rememberPostDates, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
 import { numericPostId, PostDateChecker } from "./facebook-post-dates";
@@ -109,17 +110,21 @@ export const facebookGroupsSource: AutomatedLeadSource = {
       if (workers > 1) fbLog(`reading ${workers} groups at a time`);
       let next = 0;
       let sessionError: FacebookSessionError | null = null;
+      // Set when the computer went to sleep mid-group: stop rather than limp through the brief
+      // maintenance wakes, and leave the remaining groups due for the next scan.
+      let asleep = false;
 
       const worker = async (page: Page) => {
         let first = true;
-        while (!sessionError && next < total) {
+        while (!sessionError && !asleep && next < total) {
           const index = next++;
           const { url: groupUrl, tier } = due[index];
           if (!first) await page.waitForTimeout(groupDelayMs());
           first = false;
-          if (sessionError) return;
+          if (sessionError || asleep) return;
           const label = `${index + 1}/${total}`;
           fbLog(`group ${label} [${tier}]: ${groupUrl}`);
+          const slept = sleepWatch();
           try {
             // With emit, each post goes to the scanner the moment it's read (instant alerts).
             const groupPosts = await readGroup(page, groupUrl, emit ? (post) => emit([post]) : undefined, workers > 1 ? label : undefined);
@@ -135,6 +140,12 @@ export const facebookGroupsSource: AutomatedLeadSource = {
               return;
             }
             const message = err instanceof Error ? err.message : String(err);
+            // Not the group's fault: don't count the attempt, so it's read next scan.
+            if (slept() > 30_000) {
+              asleep = true;
+              fbLog(`  [${label}] the computer went to sleep (${Math.round(slept() / 60_000)} min); stopping this run`);
+              return;
+            }
             // Count the attempt so a broken group waits for its next slot instead of retrying every run.
             recordChannelScan("facebook", facebookGroupId(groupUrl), null, 0);
             fbLog(`  [${label}] problem: ${message}`);
@@ -146,6 +157,7 @@ export const facebookGroupsSource: AutomatedLeadSource = {
       const pages = [firstPage, ...(await Promise.all(Array.from({ length: workers - 1 }, () => context.newPage())))];
       await Promise.all(pages.map(worker));
 
+      if (asleep) warnings.push("Stopped early: the computer went to sleep. The remaining groups will be read on the next scan.");
       if (sessionError) {
         markFacebookVerificationRequired(facebookProfileDir());
         if (posts.length === 0) throw sessionError;
