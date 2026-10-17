@@ -47,6 +47,9 @@ const cases: [string, boolean, string][] = [
   ["taper fade", true, "Hair help!! I am looking for a barber or someone who can do a taper fade!? It will be for me. I want to shave the sides and back and keep the top. I'm out in Herriman"],
   ["unpaid styled shoot collab", true, "I'm a photographer looking to potentially put together a fun bridal styled shoot in the Lehi area! Thinking of making it a fun, unpaid collab where everyone involved can get some great content. If you're a fellow photographer, couple interested in modeling, florist, hair/makeup artist, or any other wedding vendor, comment below!"],
   ["stylist offering haircuts", false, "Looking for new clients! I have haircut and color openings this week in Orem, message me to book."],
+  // An artist handing off overflow clients is a referral (Oct 17, face painters group).
+  ["artist passing on overflow", true, "I noticed we had some makeup artists join our group recently. My appointments for the 24th and 31st are completely full. Who has time for private clients that day?? (Most of my clients are looking for airbrush zombies)"],
+  ["artist advertising openings", false, "My Halloween books are open! I still have time for private clients on the 24th and 31st, airbrush zombies and glam. DM me to book."],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

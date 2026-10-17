@@ -173,7 +173,7 @@ const HAIR_MAKEUP_SERVICES = [
 ];
 
 /**
- * True if one sentence of the post both asks for something and names a hair or makeup service, e.g.
+ * True if a sentence of the post asks for something and it (or the sentence before) names a hair or makeup service, e.g.
  * "I need recommendations on where to get my baby's first hair cut!" A backstop for when the model
  * extracts nothing at all from a plain request like that.
  */
@@ -181,7 +181,9 @@ function sentenceAsksForService(text: string): boolean {
   const ask =
     /\b(looking for|in search of|iso|anyone know|recommend\w*|recs?|suggestions?|where (can|do|should) (i|we) (get|go|find)|where to (get|go|find)|need (a|an|someone|somebody)|who (does|can do))\b/i;
   const services = phraseMatcher(HAIR_MAKEUP_SERVICES);
-  return text.split(/(?<=[.!?\n])\s+/).some((sentence) => ask.test(sentence) && services.test(sentence));
+  // The service can be named in the sentence just before the ask ("Our makeup artist cancelled!! Need someone for me and 3 bridesmaids").
+  const sentences = text.split(/(?<=[.!?\n])\s+/);
+  return sentences.some((sentence, i) => ask.test(sentence) && services.test(`${sentences[i - 1] ?? ""} ${sentence}`));
 }
 
 /**
@@ -330,12 +332,24 @@ export async function classifyPost(
   const askingWhoWants = /\b(who|anyone|any ?body|does anyone)\s+(else\s+)?(needs?|wants?)\b/i.test(post.text);
   const ownRequest = /\b(i|we)\s+(need|want|am looking|are looking|'m looking|'re looking)\b|\b(looking for|in search of|iso)\b/i.test(post.text);
   if (askingWhoWants && !ownRequest) facts.author_role = "offering_service";
+  // "My appointments are full, who has time for my clients?" is another artist handing off work she
+  // can't take: a referral to whoever answers, so a lead, not an ad (Oct 17, face painters group).
+  const passingOnClients =
+    /\b(fully booked|booked (up|solid)|completely (full|booked)|books are full|(i'?m|i am) (full|booked)|can'?t take (any )?more|overflow)\b/i.test(post.text) &&
+    /\b(who (has|have) (time|availability|openings?)|who can take|anyone (available|free|have time)|take (my|these|some) clients)\b/i.test(post.text);
+  const passedOnHairMakeup = passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(post.text);
+  if (passedOnHairMakeup) {
+    facts.author_role = "seeking_service";
+    facts.hiring_for_hair_or_makeup = true;
+    if (facts.intent === "none") facts.intent = "hire_now";
+    facts.is_legitimate = true;
+  }
   const reasons: string[] = [];
   // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
   if (eventHasPassed(post.text, isoDate, post.postedAt ?? null, now)) reasons.push("The event date has already passed");
   if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
-  else if (!facts.hiring_for_hair_or_makeup || !hairMakeupEvidence) {
+  else if (!facts.hiring_for_hair_or_makeup || !(hairMakeupEvidence || passedOnHairMakeup)) {
     reasons.push("Not asking for hair or makeup (e.g. a casting call, photographer, or other vendor request)");
   }
   else if (facts.already_has_provider && !quotedRequest) reasons.push("Already has a provider; not looking for another");
