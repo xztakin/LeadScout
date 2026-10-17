@@ -1,4 +1,5 @@
 import "server-only";
+import { exactDate, partialDateLabel } from "@/lib/event-date";
 import { z } from "zod";
 import { milesBetween } from "@/lib/geo/places";
 import { normalizeWords, phraseMatcher } from "@/lib/scanner/fuzzy";
@@ -310,7 +311,9 @@ export async function classifyPost(
 
   // A lead must be someone looking for a service (not a provider advertising), with a real
   // request, that the model judged a fit, in the area (or asking for someone to travel).
-  const isoDate = facts.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(facts.event_date_iso) ? facts.event_date_iso : null;
+  // Only a real day counts as the event date; "2027-05-00" (May 2027) is kept as wording instead.
+  const isoDate = exactDate(facts.event_date_iso);
+  const eventDate = facts.event_date ?? partialDateLabel(facts.event_date_iso);
   // A provider of something else (a photographer, planner, production) hiring hair/makeup is a
   // client, not a competitor: the model tends to call them "offering_service" because they mention
   // their own work. Only an offer of hair or makeup itself makes them a competitor.
@@ -356,7 +359,7 @@ export async function classifyPost(
     location: facts.location,
     location_tier: locationTier,
     event_type: facts.event_type,
-    event_date: facts.event_date,
+    event_date: eventDate,
     event_date_iso: isoDate,
     lead_score: isLegitimate ? score : Math.min(score, NON_LEAD_MAX),
     score_reason: [

@@ -1,3 +1,5 @@
+import { exactDate, partialDateLabel } from "@/lib/event-date";
+
 export function scoreColor(score: number): string {
   if (score >= 70) return "bg-emerald-600 text-white";
   if (score >= 40) return "bg-amber-400 text-amber-950";
@@ -9,6 +11,7 @@ export function formatDate(iso: string): string {
 }
 
 export function formatEventDate(iso: string): string {
+  if (!exactDate(iso)) return partialDateLabel(iso) ?? iso;
   // Date-only strings parse as UTC midnight; format in UTC so the day doesn't shift.
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {
     weekday: "short",

@@ -1,4 +1,5 @@
 import "server-only";
+import { exactDate, partialDateLabel } from "@/lib/event-date";
 import type { BusinessSettings, Lead } from "@/lib/types";
 import { recordNotification } from "@/lib/db/notifications";
 import { reportProblem, reportRecovered } from "@/lib/ops-alerts";
@@ -91,9 +92,8 @@ export function formatEventDay(iso: string): string {
  * the post gives one; the post's own wording only when there's no exact date ("next spring").
  */
 function leadWhen(lead: Lead): string | null {
-  const date = lead.event_date_iso && /^\d{4}-\d{2}-\d{2}$/.test(lead.event_date_iso)
-    ? formatEventDay(lead.event_date_iso)
-    : lead.event_date?.trim() ?? "";
+  const iso = exactDate(lead.event_date_iso);
+  const date = iso ? formatEventDay(iso) : lead.event_date?.trim() || partialDateLabel(lead.event_date_iso) || "";
   // The time of day, kept in the stored analysis (posts analyzed before it existed don't have it).
   const time = ((lead.analysis as { event_time?: string | null } | null)?.event_time ?? "").trim();
   const when = [date, time && !date.toLowerCase().includes(time.toLowerCase()) ? time : ""].filter(Boolean).join(", ");
