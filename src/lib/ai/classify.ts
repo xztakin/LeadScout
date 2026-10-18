@@ -344,6 +344,15 @@ export async function classifyPost(
     if (facts.intent === "none") facts.intent = "hire_now";
     facts.is_legitimate = true;
   }
+  // "TFP, wardrobe and hair and make-up provided" is a shoot casting models with hair/makeup already
+  // arranged, not a request for an artist (Oct 18, Salt Flats couple shoot). Unless they also ask for one.
+  const hm = String.raw`(hair|makeup|make-up|make up|hmu|mua|hmua|h\/mu|glam)`;
+  const hairMakeupProvided = new RegExp(
+    String.raw`\b${hm}\b[^.!?\n]{0,40}?\b(provided|included|covered|taken care of)\b|\b(provides?|providing|includes?|including)\s+(professional\s+)?${hm}\b`,
+    "i",
+  ).test(post.text);
+  const asksForArtist =
+    /\b(looking for|in search of|iso|needs?|needed|seeking|hiring|calling all|recommend\w*)\b[^.!?\n]{0,40}\b(hair|makeup|make-up|make up|hmu|mua|hmua|stylist|artist)s?\b/i.test(post.text);
   const reasons: string[] = [];
   // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
   if (eventHasPassed(post.text, isoDate, post.postedAt ?? null, now)) reasons.push("The event date has already passed");
@@ -351,6 +360,9 @@ export async function classifyPost(
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
   else if (!facts.hiring_for_hair_or_makeup || !(hairMakeupEvidence || passedOnHairMakeup)) {
     reasons.push("Not asking for hair or makeup (e.g. a casting call, photographer, or other vendor request)");
+  }
+  else if (hairMakeupProvided && !asksForArtist && !passedOnHairMakeup) {
+    reasons.push("Hair and makeup are already provided; not looking for an artist");
   }
   else if (facts.already_has_provider && !quotedRequest) reasons.push("Already has a provider; not looking for another");
   else if (facts.intent === "none") reasons.push("No request to hire anyone");

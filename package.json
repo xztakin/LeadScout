@@ -18,6 +18,8 @@
     "facebook:tier": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/facebook-tier.mts",
     "eval:snapshot": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/eval-snapshot.mts",
     "eval": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/eval.mts",
+    "audit:dump": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/audit-posts.mts dump",
+    "audit:mark": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/audit-posts.mts mark",
     "service:install": "node scripts/macos-service.mjs install",
     "service:uninstall": "node scripts/macos-service.mjs uninstall",
     "service:status": "node scripts/macos-service.mjs status",

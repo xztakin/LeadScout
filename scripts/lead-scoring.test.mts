@@ -50,6 +50,8 @@ const cases: [string, boolean, string][] = [
   // An artist handing off overflow clients is a referral (Oct 17, face painters group).
   ["artist passing on overflow", true, "I noticed we had some makeup artists join our group recently. My appointments for the 24th and 31st are completely full. Who has time for private clients that day?? (Most of my clients are looking for airbrush zombies)"],
   ["artist advertising openings", false, "My Halloween books are open! I still have time for private clients on the 24th and 31st, airbrush zombies and glam. DM me to book."],
+  // A shoot casting models with hair/makeup already arranged isn't asking for an artist (Oct 18 audit).
+  ["TFP shoot, HMU provided", false, "Hi all, delete if not allowed, but I'm looking for a couple available 10/22 at sunset for a styled shoot at the Salt Flats. TFP, wardrobe and hair and make-up provided. Dress is a size 2-6, guy needs a suit. No modeling experience required, just a happy in love couple comfortable in front of the camera! Comment a photo of you both below or DM me on Instagram if interested! TIA!"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;
