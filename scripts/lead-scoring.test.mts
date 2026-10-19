@@ -6,7 +6,8 @@ import { getSettings } from "@/lib/db/settings";
 const settings = await getSettings();
 const lydia = "Brides! I only have TWO Saturday dates left for 2026! October 17 & November 14 are still available, and I'm looking to fill these dates ASAP! I'll be offering special pricing for weddings booked on these dates, so if you're still looking for your bridal hair and makeup artist, send me a message to inquire! Let's get you glam for your big day!";
 const bella = "HAIR + MAKEUP ARTIST RECOMMENDATIONS??\nHi everyone! I'm looking for budget friendly hair and makeup artists for my wedding on May 20th, 2027, in Richfield, Utah! I'm hoping to find someone who can do hair and makeup for me and my bridal party.\nDoes anyone have recommendations for artists in the area or anyone willing to travel to Richfield? I'd love to see their work and get pricing information!";
-const cases: [string, boolean, string][] = [
+// Optional 4th value: the lowest score a lead may get (default 70), for leads the owner ruled count but score low.
+const cases: [string, boolean, string, number?][] = [
   ["Lydia ad #1", false, lydia], ["Lydia ad #2", false, lydia], ["Lydia ad #3", false, lydia],
   ["Bella #1", true, bella], ["Bella #2", true, bella], ["Bella #3", true, bella],
   ["vendor: discounted weddings", false, "Booking Discounted weddings!!! 100$ an hour for upcoming weddings!!!! Message me for more info, hair and makeup available"],
@@ -52,13 +53,22 @@ const cases: [string, boolean, string][] = [
   ["artist advertising openings", false, "My Halloween books are open! I still have time for private clients on the 24th and 31st, airbrush zombies and glam. DM me to book."],
   // A shoot casting models with hair/makeup already arranged isn't asking for an artist (Oct 18 audit).
   ["TFP shoot, HMU provided", false, "Hi all, delete if not allowed, but I'm looking for a couple available 10/22 at sunset for a styled shoot at the Salt Flats. TFP, wardrobe and hair and make-up provided. Dress is a size 2-6, guy needs a suit. No modeling experience required, just a happy in love couple comfortable in front of the camera! Comment a photo of you both below or DM me on Instagram if interested! TIA!"],
+  // Someone who does the hair wanting people to practice on isn't hiring (Oct 18, Utah Modeling Network).
+  ["hair models for a class", false, "Looking for 1-2 (hair) models for a class I'm teaching October 26th. Model 1 base breaking with partial highlight. Model 2 you need to have virgin hair. I'm an instructor at the JZ Academy. Services will be free"],
+  ["styled shoot wants models + HMUA", true, "Putting together a winter bridal styled shoot on December 6 in Big Cottonwood Canyon, TFP. I'm looking for the following:\nFlorist: bouquet and ground florals\nHMUA: hair and makeup for the bride model\nModels: an engaged couple"],
+  // Missed in the Oct 19 audit: the model's quote ("stylist for a feminine tapered pixie") never said "hair".
+  ["4C tapered pixie", true, "Utah ladies—who’s your go-to stylist for a feminine tapered pixie on Black hair? I have natural 4C hair and love the look in these inspiration photos: soft, longer curls on top, a side-swept fringe, and neatly tapered sides and back with a natural neckline. I’m looking for someone experienced with cutting AND styling 4C hair. I’m in Tooele but willing to travel within Utah for the right stylist. Please share names, business pages, and photos of similar cuts they’ve done!"],
+  // Oct 19 ruling: a haircut request is a lead even when they want a walk-in barbershop vibe.
+  ["walk-in barbershop vibe", true, "Barebones Haircuts for Men\n\nI’m looking for like walk-in only, cash-only places or something along those lines. 15 years ago I went to this guy on the north side of 900 S who used to charge $15 and give you a Bud Light while you waited. He seems to have died or something.\n Anyways, I want something like that.\n Edit: I realize that the passage of time and inflation probably preclude the $15 price range today. It’s less about the price and more about the vibe.", 50],
+  ["shop wants licensed barber", false, "Looking for licensed barber let me know northern Utah"],
+  ["salon hiring stylist", false, "Our salon in Orem is looking for a hair stylist to join our team! Cheap booth rent, lots of walk-ins. Message Jenn for more information."],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;
-for (const [label, want, text] of cases) {
+for (const [label, want, text, minScore = 70] of cases) {
   const a = await classifyPost({ source: "facebook", externalId: "x", url: null, text, channel: "Utah Weddings" }, settings);
-  const ok = a.is_legitimate === want && (want ? a.lead_score >= 70 : a.lead_score <= 15);
+  const ok = a.is_legitimate === want && (want ? a.lead_score >= minScore : a.lead_score <= 15);
   if (!ok) fails++;
   console.log(`${ok ? "ok  " : "FAIL"} ${label.padEnd(26)} ${a.is_legitimate ? "LEAD" : "not "} [${String(a.lead_score).padStart(3)}] ${(a as unknown as { author_role: string }).author_role.padEnd(16)} | ${a.score_reason.slice(0, 95)}`);
 }
-console.log(`\n${cases.length - fails}/${cases.length} as expected (leads ≥ 70, non-leads ≤ 15)`);
+console.log(`\n${cases.length - fails}/${cases.length} as expected (leads ≥ 70 unless noted, non-leads ≤ 15)`);
