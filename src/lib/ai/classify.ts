@@ -3,7 +3,7 @@ import { exactDate, partialDateLabel } from "@/lib/event-date";
 import { z } from "zod";
 import { milesBetween } from "@/lib/geo/places";
 import { normalizeWords, phraseMatcher } from "@/lib/scanner/fuzzy";
-import { eventHasPassed } from "./event-dates";
+import { eventHasPassed, explicitDates, todayIso } from "./event-dates";
 import { generateJson } from "./llm";
 import { businessContext, today } from "./business-context";
 import type { RawPost } from "@/lib/sources";
@@ -315,7 +315,14 @@ export async function classifyPost(
   // A lead must be someone looking for a service (not a provider advertising), with a real
   // request, that the model judged a fit, in the area (or asking for someone to travel).
   // Only a real day counts as the event date; "2027-05-00" (May 2027) is kept as wording instead.
-  const isoDate = exactDate(facts.event_date_iso);
+  let isoDate = exactDate(facts.event_date_iso);
+  // "Wedding is March 20" posted in October means next March; the model sometimes picks this year.
+  // A date before the post was written is a mis-resolution: use the post's own date, read forward.
+  const postedDate = post.postedAt ? new Date(post.postedAt) : null;
+  if (isoDate && postedDate && !Number.isNaN(postedDate.getTime()) && isoDate < todayIso(postedDate)) {
+    const later = explicitDates(post.text, postedDate).filter((d) => d >= todayIso(postedDate)).sort()[0];
+    if (later) isoDate = later;
+  }
   const eventDate = facts.event_date ?? partialDateLabel(facts.event_date_iso);
   // A provider of something else (a photographer, planner, production) hiring hair/makeup is a
   // client, not a competitor: the model tends to call them "offering_service" because they mention
@@ -342,12 +349,20 @@ export async function classifyPost(
   const wantsVendors =
     /\b(vendors|collaborators|creatives)\b/i.test(post.text) || /^\s*(hmuas?|muas?|hmu|hair (and|&|\/) ?makeup|makeup|hair)\s*[:\-–]/im.test(post.text);
   const onlyWantsModels = wantsModels && !wantsArtist && !wantsVendors;
+  // "Has anyone gotten their hair done at Ulta?" asks about other people's experience with a business,
+  // not for someone to do the work (Oct 20, Utah Moms). Only when nothing else in the post is a request.
+  const askingAboutExperience =
+    /\b(has|have)\s+(anyone|anybody|any of you|you guys)\s+(ever\s+)?(gotten|got|had|been|tried|used|gone|done)\b/i.test(post.text) &&
+    !/\b(looking for|in search of|iso|anyone know|any recommendations|recommendations? for|recommend (a|an|someone)|recs?|suggestions?|hiring|where (can|do|should) (i|we)|who (does|can do)|need (a|an|someone|somebody)|available)\b/i.test(post.text);
   // "My appointments are full, who has time for my clients?" is another artist handing off work she
   // can't take: a referral to whoever answers, so a lead, not an ad (Oct 17, face painters group).
   const passingOnClients =
-    /\b(fully booked|booked (up|solid)|completely (full|booked)|books are full|(i'?m|i am) (full|booked)|can'?t take (any )?more|overflow)\b/i.test(post.text) &&
-    /\b(who (has|have) (time|availability|openings?)|who can take|anyone (available|free|have time)|take (my|these|some) clients)\b/i.test(post.text);
-  const passedOnHairMakeup = passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(post.text);
+    /\b(fully booked|booked (up|solid)|completely (full|booked)|books are full|(i'?m|i am) (full|booked)|can'?t take (any )?more|overflow|(i was|i'?ve been|i got) (just )?(contacted|asked|reached out to) (for|about))\b/i.test(post.text) &&
+    /\b(who (has|have) (time|availability|openings?)|who can take|any(one|body)? (available|free|have time|located|near|close)|take (my|these|some) clients)\b/i.test(post.text);
+  // A gig handed off far away ("I was contacted for a grand opening in Burley… anyone located near there?",
+  // Oct 20, face painters group) often names the work only in the group's name.
+  const passedOnHairMakeup =
+    passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`);
   if (passedOnHairMakeup) {
     facts.author_role = "seeking_service";
     facts.hiring_for_hair_or_makeup = true;
@@ -379,6 +394,7 @@ export async function classifyPost(
   if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
   else if (onlyWantsModels && !passedOnHairMakeup) reasons.push("Looking for models to work on, not a hair or makeup artist");
+  else if (askingAboutExperience) reasons.push("Asking about others' experience with a business, not looking for someone");
   // "Looking for licensed barber(s)" is a shop recruiting (booth rent, "join our team"), not a client.
   else if (/\blooking for (a |an )?licensed barbers?\b/i.test(post.text)) reasons.push("A barbershop hiring, not someone wanting a haircut");
   else if (!facts.hiring_for_hair_or_makeup || !(hairMakeupEvidence || passedOnHairMakeup)) {

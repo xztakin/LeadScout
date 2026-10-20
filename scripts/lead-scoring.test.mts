@@ -7,7 +7,8 @@ const settings = await getSettings();
 const lydia = "Brides! I only have TWO Saturday dates left for 2026! October 17 & November 14 are still available, and I'm looking to fill these dates ASAP! I'll be offering special pricing for weddings booked on these dates, so if you're still looking for your bridal hair and makeup artist, send me a message to inquire! Let's get you glam for your big day!";
 const bella = "HAIR + MAKEUP ARTIST RECOMMENDATIONS??\nHi everyone! I'm looking for budget friendly hair and makeup artists for my wedding on May 20th, 2027, in Richfield, Utah! I'm hoping to find someone who can do hair and makeup for me and my bridal party.\nDoes anyone have recommendations for artists in the area or anyone willing to travel to Richfield? I'd love to see their work and get pricing information!";
 // Optional 4th value: the lowest score a lead may get (default 70), for leads the owner ruled count but score low.
-const cases: [string, boolean, string, number?][] = [
+// Optional 5th: the group it was posted in (default Utah Weddings).
+const cases: [string, boolean, string, number?, string?][] = [
   ["Lydia ad #1", false, lydia], ["Lydia ad #2", false, lydia], ["Lydia ad #3", false, lydia],
   ["Bella #1", true, bella], ["Bella #2", true, bella], ["Bella #3", true, bella],
   ["vendor: discounted weddings", false, "Booking Discounted weddings!!! 100$ an hour for upcoming weddings!!!! Message me for more info, hair and makeup available"],
@@ -62,11 +63,16 @@ const cases: [string, boolean, string, number?][] = [
   ["walk-in barbershop vibe", true, "Barebones Haircuts for Men\n\nI’m looking for like walk-in only, cash-only places or something along those lines. 15 years ago I went to this guy on the north side of 900 S who used to charge $15 and give you a Bud Light while you waited. He seems to have died or something.\n Anyways, I want something like that.\n Edit: I realize that the passage of time and inflation probably preclude the $15 price range today. It’s less about the price and more about the vibe.", 50],
   ["shop wants licensed barber", false, "Looking for licensed barber let me know northern Utah"],
   ["salon hiring stylist", false, "Our salon in Orem is looking for a hair stylist to join our team! Cheap booth rent, lots of walk-ins. Message Jenn for more information."],
+  // Asking how a specific salon is isn't asking for someone (Oct 20, Utah Moms).
+  ["experience at a salon", false, "Has anyone gotten their hair done at Ulta? Specifically the one in Orem and American Fork?"],
+  // Oct 19-20 audits: the owner's Ulta ruling, and a face painter handing off a gig in the travel area.
+  ["asks about a salon", false, "Has anyone gotten their hair done at Ulta? Specifically the one in Orem and American Fork?"],
+  ["face painter hands off Burley gig", true, "Anyone located in Burley? I was contacted for a grand opening in Burley on Oct 30 in the evening. Any located near there and available?", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;
-for (const [label, want, text, minScore = 70] of cases) {
-  const a = await classifyPost({ source: "facebook", externalId: "x", url: null, text, channel: "Utah Weddings" }, settings);
+for (const [label, want, text, minScore = 70, channel = "Utah Weddings"] of cases) {
+  const a = await classifyPost({ source: "facebook", externalId: "x", url: null, text, channel }, settings);
   const ok = a.is_legitimate === want && (want ? a.lead_score >= minScore : a.lead_score <= 15);
   if (!ok) fails++;
   console.log(`${ok ? "ok  " : "FAIL"} ${label.padEnd(26)} ${a.is_legitimate ? "LEAD" : "not "} [${String(a.lead_score).padStart(3)}] ${(a as unknown as { author_role: string }).author_role.padEnd(16)} | ${a.score_reason.slice(0, 95)}`);

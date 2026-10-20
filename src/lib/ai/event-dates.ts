@@ -28,8 +28,9 @@ function withYear(month: number, day: number, year: number | null, reference: Da
 
 export function explicitDates(text: string, reference: Date): string[] {
   const dates: string[] = [];
-  // 10/10/26, 10/10/2026, 10-10-26, and 10/10 (US month/day)
-  for (const m of text.matchAll(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?\b/g)) {
+  // 10/10/26, 10/10/2026, 10-10-26, and 10/10 (US month/day). In a range ("11/2-11/5") the "-11"
+  // is the next date's month, not a year, so a year can't be followed by "/" or another digit.
+  for (const m of text.matchAll(/\b(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4})(?![/\d]))?\b/g)) {
     const date = withYear(Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : null, reference);
     if (date) dates.push(date);
   }

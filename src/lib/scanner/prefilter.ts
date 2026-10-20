@@ -12,6 +12,8 @@ const REQUEST_TERMS = [
   "recommend", "recommendation", "recommendations", "suggestion", "suggestions", "=hiring", "help me find",
   "who did your", "who does your", "who do you use", "who should i", "who would you", "where can i find",
   "lmk", "let me know", "need help", "needed", "wanted",
+  // an artist handing off a gig: "Anyone located in Burley? … Any located near there and available?"
+  "anyone located", "any located", "anyone available", "anyone near", "anyone close",
   "busco", "necesito", "recomendaciones",
 ];
 // "need a/an/someone ..." but never "don't need a ..." (e.g. "I don't need a trial").

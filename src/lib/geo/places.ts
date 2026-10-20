@@ -66,6 +66,7 @@ const PLACES: Record<string, [number, number]> = {
   "southern utah": [37.4, -113.2],
   // Just outside Utah
   "grand junction": [39.07, -108.55], evanston: [41.27, -110.96], mesquite: [36.8, -114.07],
+  burley: [42.54, -113.79], "twin falls": [42.56, -114.46], pocatello: [42.87, -112.45], preston: [42.1, -111.88],
 };
 
 const KEYS = Object.keys(PLACES).sort((a, b) => b.length - a.length); // longest first ("west valley city" before "west valley")
