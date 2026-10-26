@@ -20,7 +20,7 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["hair-only SLC", true, "ISO hair stylist for wedding on June 5, 2027 in SLC. I just moved here and don't know anyone yet, would love recommendations!"],
   ["foundation question", false, "What foundation do you guys use for oily skin? Mine keeps sliding off by noon"],
   ["contacts vs glasses", false, "Should I wear contacts or glasses for my wedding? My makeup artist says either works but I can't decide"],
-  ["music video gig", true, "Paid gig: looking for a makeup artist for a music video shoot in Orem on Oct 20, 3 performers. DM me your portfolio!"],
+  ["music video gig", true, "Paid gig: looking for a makeup artist for a music video shoot in Orem on Dec 12, 3 performers. DM me your portfolio!"],
   ["casual lmk", true, "if anyone knows a good mua in pleasant grove for my sister's prom next month lmk!!"],
   ["cosplay: Salt Lake Comic Con", true, "Looking for someone to do my cosplay makeup for FanX Salt Lake Comic Con on Sept 25! Going as Jinx from Arcane, need blue hair look + tattoos"],
   ["cosplay: group shoot, no date", true, "Anyone know a makeup artist who does cosplay? Our group of 4 wants to do a Demon Slayer photoshoot in Provo"],
@@ -68,6 +68,12 @@ const cases: [string, boolean, string, number?, string?][] = [
   // Oct 19-20 audits: the owner's Ulta ruling, and a face painter handing off a gig in the travel area.
   ["asks about a salon", false, "Has anyone gotten their hair done at Ulta? Specifically the one in Orem and American Fork?"],
   ["face painter hands off Burley gig", true, "Anyone located in Burley? I was contacted for a grand opening in Burley on Oct 30 in the evening. Any located near there and available?", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
+  // Oct 25 audit: shop equipment isn't a haircut, and a model looking for photographers isn't hiring.
+  ["barber chair repair", false, "I’m looking for someone that fixes barber chairs. Please dm or tag any that might be able to help. Thanks", undefined, "Utah Barber Network"],
+  ["model building TFP portfolio", false, "Building My Modeling Portfolio! | TFP \nI’m looking to start building my modeling portfolio and would love to connect with photographers in the Layton, Ogden, or Farmington area who are open to TFP collaborations!\nI’m primarily interested in commercial/lifestyle modeling, beauty, and hair modeling, but I’m very open to creative ideas and trying different styles!\nFeel free to comment or message me if you’re interested!", undefined, "Utah Modeling Network - Photographers Models HMUAs Videographers TFP & Paid"],
+  // Oct 25 ruling: face painting for kids' parties counts, even when only the group's name says so.
+  ["face painter for unicorn party", true, "Hey guys, anyone available Saturday Dec 12 from 12 PM to 1 PM in North Salt Lake for a birthday party (unicorns)", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
+  ["face painter for kid's birthday", true, "Looking for a face painter for my daughter's 6th birthday party on Dec 5 in Lehi! About 15 kids. Please send prices!", 50],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

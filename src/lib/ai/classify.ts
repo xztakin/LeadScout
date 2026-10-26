@@ -152,7 +152,7 @@ const HAIR_MAKEUP_TERMS = [
   // everyday hair services count too
   "haircut", "hair cut", "bang trim", "hair color", "highlights", "balayage", "hair stylists", "colorist", "hair colorist", "hair dye", "wash and style", "wash & style", "style my hair", "wig", "wigs", "taper fade", "fade", "barber", "braider",
   "pixie", "pixie cut", "4c", "natural hair", "curly hair", "cut and style", "cut & style", "glam squad", "beauty team", "sfx", "special effects",
-  "prosthetics", "face paint", "do my face", "do her face", "do our faces", "face done", "faces done", "face beat",
+  "prosthetics", "face paint", "face painter", "face painters", "face painting", "do my face", "do her face", "do our faces", "face done", "faces done", "face beat",
   "bridal look", "bridal looks", "=look", "=looks", "maquillaje", "maquillista", "peinado",
   // wedding slang for hair and makeup
   "do bridesmaids", "doing bridesmaids", "do the bride", "doing the bride", "bridesmaids done", "bridal party done",
@@ -171,6 +171,8 @@ const HAIR_MAKEUP_TERMS = [
 const HAIR_MAKEUP_SERVICES = [
   "makeup artist", "mua", "hmua", "hmu", "hair stylist", "hairstylist", "hairdresser", "colorist",
   "haircut", "hair cut", "bang trim", "hair trim", "updo", "blowout", "barber", "braider", "taper fade", "do my makeup", "do my hair",
+  // Face painting for kids' parties and events counts (owner ruling, Oct 25).
+  "face painter", "face painting", "face paint",
 ];
 
 /**
@@ -182,8 +184,10 @@ function sentenceAsksForService(text: string, serviceTerms = HAIR_MAKEUP_SERVICE
   const ask =
     /\b(looking for|in search of|iso|anyone know|recommend\w*|recs?|suggestions?|where (can|do|should) (i|we) (get|go|find)|where to (get|go|find)|need (a|an|someone|somebody)|who (does|can do))\b/i;
   const services = phraseMatcher(serviceTerms);
+  // Shop equipment isn't the service: "looking for someone that fixes barber chairs" (Oct 25 audit).
+  const withoutEquipment = text.replace(/\bbarber(shop)? (chairs?|poles?|stations?|capes?|mats?|equipment|supplies|tools?)\b/gi, "");
   // The service can be named in the sentence just before the ask ("Our makeup artist cancelled!! Need someone for me and 3 bridesmaids").
-  const sentences = text.split(/(?<=[.!?\n])\s+/);
+  const sentences = withoutEquipment.split(/(?<=[.!?\n])\s+/);
   return sentences.some((sentence, i) => ask.test(sentence) && services.test(`${sentences[i - 1] ?? ""} ${sentence}`));
 }
 
@@ -349,6 +353,11 @@ export async function classifyPost(
   const wantsVendors =
     /\b(vendors|collaborators|creatives)\b/i.test(post.text) || /^\s*(hmuas?|muas?|hmu|hair (and|&|\/) ?makeup|makeup|hair)\s*[:\-–]/im.test(post.text);
   const onlyWantsModels = wantsModels && !wantsArtist && !wantsVendors;
+  // "Building my modeling portfolio… photographers open to TFP" is a model offering herself for shoots,
+  // even when she mentions "hair modeling" (Oct 25 audit, Utah Modeling Network). Unless she asks for an artist.
+  const modelOfferingSelf =
+    /\b(my (modeling|model) portfolio|modeling portfolio|portfolio as a model|i'?m (a|an) (new |aspiring )?model|i am (a|an) (new |aspiring )?model)\b/i.test(post.text) &&
+    !wantsArtist;
   // "Has anyone gotten their hair done at Ulta?" asks about other people's experience with a business,
   // not for someone to do the work (Oct 20, Utah Moms). Only when nothing else in the post is a request.
   const askingAboutExperience =
@@ -361,8 +370,16 @@ export async function classifyPost(
     /\b(who (has|have) (time|availability|openings?)|who can take|any(one|body)? (available|free|have time|located|near|close)|take (my|these|some) clients)\b/i.test(post.text);
   // A gig handed off far away ("I was contacted for a grand opening in Burley… anyone located near there?",
   // Oct 20, face painters group) often names the work only in the group's name.
+  // "Anyone available tomorrow 12-1 in North Salt Lake for a birthday party (unicorns)" in a face painters
+  // group asks for the group's own work for an event (Oct 22; owner ruled kids' face painting a lead, Oct 25).
+  const groupNamesWork = phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(post.channel ?? "");
+  const askingWhoIsAvailable =
+    groupNamesWork && !hasOffer &&
+    /\b(any(one|body)?|who'?s|who is)\s+(available|free|open)\b/i.test(post.text) &&
+    /\b(party|birthday|event|festival|carnival|fair|wedding|shoot|opening|celebration|halloween|trunk or treat)\b/i.test(post.text);
   const passedOnHairMakeup =
-    passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`);
+    (passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`)) ||
+    askingWhoIsAvailable;
   if (passedOnHairMakeup) {
     facts.author_role = "seeking_service";
     facts.hiring_for_hair_or_makeup = true;
@@ -394,6 +411,7 @@ export async function classifyPost(
   if (facts.author_role === "offering_service") reasons.push("A provider advertising their own services, not someone looking for one");
   else if (facts.author_role !== "seeking_service") reasons.push("Not a request for a service");
   else if (onlyWantsModels && !passedOnHairMakeup) reasons.push("Looking for models to work on, not a hair or makeup artist");
+  else if (modelOfferingSelf) reasons.push("A model looking for shoots to model in, not hiring a hair or makeup artist");
   else if (askingAboutExperience) reasons.push("Asking about others' experience with a business, not looking for someone");
   // "Looking for licensed barber(s)" is a shop recruiting (booth rent, "join our team"), not a client.
   else if (/\blooking for (a |an )?licensed barbers?\b/i.test(post.text)) reasons.push("A barbershop hiring, not someone wanting a haircut");
