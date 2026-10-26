@@ -1,5 +1,6 @@
 import "server-only";
 import { existsSync } from "node:fs";
+import { assertFacebookAccess, watchFacebookAccess } from "./facebook-access";
 import type { BrowserContext, Locator, Page } from "playwright";
 import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { ensureLoggedIn, facebookCredentials, FacebookSessionError, fbLog, facebookVerificationRequired, markFacebookVerificationRequired } from "./facebook-auth";
@@ -35,7 +36,7 @@ const lookbackDays = () => Math.max(1, Number(process.env.FACEBOOK_LOOKBACK_DAYS
 /** Safety cap on scrolls per group, for very busy groups or when post times can't be read. */
 const maxScrolls = () => Math.min(100, Math.max(1, Number(process.env.FACEBOOK_MAX_SCROLLS || 50)));
 /** How many groups to read at once (separate tabs, same login). More is faster but busier-looking. */
-const groupConcurrency = () => Math.min(4, Math.max(1, Number(process.env.FACEBOOK_GROUP_CONCURRENCY || 2)));
+const groupConcurrency = () => Math.min(4, Math.max(1, Number(process.env.FACEBOOK_GROUP_CONCURRENCY || 1)));
 export const groupDelayMs = () => Math.max(5, Number(process.env.FACEBOOK_GROUP_DELAY_SECONDS || 5)) * 1000;
 
 interface ExtractedPost {
@@ -56,7 +57,7 @@ export const facebookGroupsSource: AutomatedLeadSource = {
 
   missingConfig(settings) {
     if (!enabled()) return "Off. Opt in with FACEBOOK_SCRAPER_ENABLED=true (see README for the risks).";
-    if (facebookVerificationRequired(facebookProfileDir())) return "Paused for Facebook verification. Run `npm run facebook:login` and complete the check in Chrome. Email backup continues separately.";
+    if (facebookVerificationRequired(facebookProfileDir())) return "Paused for a Facebook security check or activity restriction. Resolve it in Facebook, then run `npm run facebook:login`. Email backup continues separately.";
     if (!existsSync(facebookProfileDir()) && !facebookCredentials()) {
       return "Run `npm run facebook:login` once, or set FACEBOOK_EMAIL and FACEBOOK_PASSWORD.";
     }
@@ -101,7 +102,9 @@ export const facebookGroupsSource: AutomatedLeadSource = {
     const warnings: string[] = [];
     try {
       const firstPage = context.pages()[0] ?? (await context.newPage());
+      watchFacebookAccess(context);
       await ensureLoggedIn(context, firstPage, facebookProfileDir());
+      await assertFacebookAccess(firstPage);
 
       // Read several groups at once (FACEBOOK_GROUP_CONCURRENCY tabs sharing the login). Workers
       // take the next due group, best-first. A login wall or checkpoint stops every worker.
@@ -161,7 +164,7 @@ export const facebookGroupsSource: AutomatedLeadSource = {
       if (sessionError) {
         markFacebookVerificationRequired(facebookProfileDir());
         if (posts.length === 0) throw sessionError;
-        warnings.push(`Browser scan stopped for Facebook verification; kept ${posts.length} posts already read. Remaining groups were not scanned. Run npm run facebook:login to resume.`);
+        warnings.push(`Browser scan stopped for a Facebook security check or activity restriction; kept ${posts.length} posts already read. Remaining groups were not scanned. Resolve the restriction, then run npm run facebook:login to resume.`);
       }
     } catch (err) {
       if (err instanceof FacebookSessionError) markFacebookVerificationRequired(facebookProfileDir());
@@ -194,14 +197,6 @@ async function groupHeading(page: Page, fallback: string): Promise<string> {
   return fallback;
 }
 
-function assertLoggedIn(page: Page) {
-  if (/\/(login|checkpoint|two_step_verification)|login\.php/.test(page.url())) {
-    throw new FacebookSessionError(
-      "Facebook asked for a login or security check mid-scan. Run `npm run facebook:login`, complete it, and the next scan will resume.",
-    );
-  }
-}
-
 export async function readGroup(
   page: Page,
   groupUrl: string,
@@ -211,9 +206,11 @@ export async function readGroup(
   // With groups read in parallel, prefix each line with the group so the log stays readable.
   const log = (message: string) => fbLog(label ? `  [${label}] ${message.trimStart()}` : message);
   const { base, slug } = groupBaseUrl(groupUrl);
+  watchFacebookAccess(page.context());
+  await assertFacebookAccess(page);
   await page.goto(`${base}?sorting_setting=CHRONOLOGICAL`, { waitUntil: "domcontentloaded", timeout: 45_000 });
   log(`  opened ${new URL(page.url()).pathname} ("${(await page.title().catch(() => "")).slice(0, 60)}")`);
-  assertLoggedIn(page);
+  await assertFacebookAccess(page);
   if (await page.locator('input[name="email"]').count()) {
     throw new FacebookSessionError("Facebook is showing a login form. Run `npm run facebook:login`.");
   }
@@ -222,6 +219,7 @@ export async function readGroup(
   try {
     await feed.waitFor({ timeout: 20_000 });
   } catch {
+    await assertFacebookAccess(page);
     // A join request still waiting for approval: pause the group (it shows on the dashboard as
     // pending, with a Resume button) instead of failing on it every run.
     const main = (await page.locator('[role="main"]').first().innerText({ timeout: 3000 }).catch(() => "")) || "";
@@ -335,12 +333,14 @@ async function readFeed(
   let timesRead = 0;
 
   for (let scroll = 0; scroll <= maxScrolls(); scroll++) {
+    await assertFacebookAccess(page);
     const before = processed.size;
     const items = feed.locator(":scope > div");
     const count = await items.count();
 
     for (let i = 0; i < count; i++) {
       if (handledSlots.has(i)) continue;
+      await assertFacebookAccess(page);
       const item = items.nth(i);
       // A cheap fingerprint first: skip posts already read. An empty slot is a post Facebook has
       // unloaded (or not loaded yet); bring it on screen so it renders, then look again.
@@ -468,6 +468,7 @@ async function readFeed(
     if (scroll === maxScrolls()) break;
     await scrollFacebookFeed(page, feed);
     await pauseToRead(page);
+    await assertFacebookAccess(page);
   }
   return {
     posts,

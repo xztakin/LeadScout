@@ -1,4 +1,5 @@
 import "server-only";
+import { assertFacebookAccess, watchFacebookAccess } from "./facebook-access";
 import type { BrowserContext } from "playwright";
 import { activeFacebookGroups } from "@/lib/db/facebook-group-skips";
 import { channelStats, recordChannelScan, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
@@ -59,14 +60,19 @@ export const facebookNotificationsSource: AutomatedLeadSource = {
     const warnings: string[] = [];
     try {
       const page = context.pages()[0] ?? (await context.newPage());
+      watchFacebookAccess(context);
       await ensureLoggedIn(context, page, facebookProfileDir());
+      await assertFacebookAccess(page);
       await page.goto("https://www.facebook.com/notifications", { waitUntil: "domcontentloaded", timeout: 45_000 });
       if (/\/(login|checkpoint|two_step_verification)|login\.php/.test(page.url())) {
         throw new FacebookSessionError("Facebook asked for a login or security check. Run `npm run facebook:login`.");
       }
+      await assertFacebookAccess(page);
       await page.waitForSelector('[role="main"] a[href*="notif_id="]', { timeout: 20_000 }).catch(() => {});
+      await assertFacebookAccess(page);
       await page.mouse.wheel(0, 2500);
       await page.waitForTimeout(1500);
+      await assertFacebookAccess(page);
       const links = (await page.evaluate(`(() => {
         var main = document.querySelector('[role="main"]') || document.body;
         return Array.prototype.map.call(main.querySelectorAll('a[href*="notif_id="]'), function (a) {
