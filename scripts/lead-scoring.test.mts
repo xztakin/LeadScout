@@ -16,7 +16,7 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["vendor: booking 2027", false, "MAKE YOUR WEDDING BEAUTIFUL! Booking 2027. Bridal hair and makeup packages for you and your bridesmaids, DM for rates"],
   ["Lehi bride + 5", true, "Getting married June 14 in Lehi!! Need hair and makeup for me + 5 bridesmaids. Who do you all love?"],
   ["Provo engagement", true, "Looking for a makeup artist for engagement photos next weekend in Provo. Any recommendations?"],
-  ["SFX short film", true, "Student short film in Provo needs someone who can do zombie SFX makeup for 6 extras on Oct 25. Small budget but paid!"],
+  ["SFX short film", true, "Student short film in Provo needs someone who can do zombie SFX makeup for 6 extras on Dec 19. Small budget but paid!"],
   ["hair-only SLC", true, "ISO hair stylist for wedding on June 5, 2027 in SLC. I just moved here and don't know anyone yet, would love recommendations!"],
   ["foundation question", false, "What foundation do you guys use for oily skin? Mine keeps sliding off by noon"],
   ["contacts vs glasses", false, "Should I wear contacts or glasses for my wedding? My makeup artist says either works but I can't decide"],
@@ -74,6 +74,10 @@ const cases: [string, boolean, string, number?, string?][] = [
   // Oct 25 ruling: face painting for kids' parties counts, even when only the group's name says so.
   ["face painter for unicorn party", true, "Hey guys, anyone available Saturday Dec 12 from 12 PM to 1 PM in North Salt Lake for a birthday party (unicorns)", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
   ["face painter for kid's birthday", true, "Looking for a face painter for my daughter's 6th birthday party on Dec 5 in Lehi! About 15 kids. Please send prices!", 50],
+  // Oct 27 audit: a time-only availability ask in the face painters group; a barber job hunt; a cosplayer casting.
+  ["face painters: anyone have availability", true, "Anyone have availability for December 12th 4PM-6PM in south Salt Lake City ?", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
+  ["barber looking for a shop", false, "Any shops looking for barbers near sandy?", undefined, "Utah Barber Network"],
+  ["casting cosplayers for a market", false, "Do you or someone you know cosplay any of the following? The Grinch, Buddy the Elf, Jack Frost, Elsa and Anna, Krampus, Mrs. Claus, Elves ... Come be part of the first German-style Christkindlmarkt in Downtown Provo on December 10th-12th. Whether your willing to come pro bono or have a minimum fee, please let us know at the form link", undefined, "Cosplay Utah"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

@@ -375,8 +375,9 @@ export async function classifyPost(
   const groupNamesWork = phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(post.channel ?? "");
   const askingWhoIsAvailable =
     groupNamesWork && !hasOffer &&
-    /\b(any(one|body)?|who'?s|who is)\s+(available|free|open)\b/i.test(post.text) &&
-    /\b(party|birthday|event|festival|carnival|fair|wedding|shoot|opening|celebration|halloween|trunk or treat)\b/i.test(post.text);
+    // "Anyone have availability for October 31st 4PM-6PM in south Salt Lake City?" (Oct 25) names only a time.
+    /\b(any(one|body)?|who'?s|who is)\s+(available|free|open)\b|\b(any(one|body)?|who)\s+(have|has)\s+(any\s+)?(availability|openings?|time)\b/i.test(post.text) &&
+    /\b(party|birthday|event|festival|carnival|fair|wedding|shoot|opening|celebration|halloween|trunk or treat|tomorrow|tonight|today)\b|\b\d{1,2}(:\d{2})?\s?(am|pm)\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\b\d{1,2}\/\d{1,2}\b/i.test(post.text);
   const passedOnHairMakeup =
     (passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`)) ||
     askingWhoIsAvailable;
@@ -388,7 +389,14 @@ export async function classifyPost(
   }
   // Asking where to get a haircut is a lead even when the model thinks the style doesn't fit
   // ("walk-in only, cash-only places… more about the vibe", Oct 19 ruling). Not stylist jobs or chair/suite rentals.
-  const stylistJob = /\b(join (our|my|the) team|booth|suite|chair rent|space to work|hiring|position|apprentice|licensed (barber|stylist|hair ?stylist|cosmetologist)s?)\b/i.test(post.text);
+  // "Any shops looking for barbers near Sandy?" is a barber looking for a job (Oct 27 audit).
+  const lookingForShopJob = /\b(shops?|salons?|barbershops?|barber shops?)\s+(looking for|hiring|that need|needing)\s+(a |an )?(barbers?|stylists?|hair ?stylists?|cosmetologists?)\b/i.test(post.text);
+  const stylistJob = lookingForShopJob || /\b(join (our|my|the) team|booth|suite|chair rent|space to work|hiring|position|apprentice|licensed (barber|stylist|hair ?stylist|cosmetologist)s?)\b/i.test(post.text);
+  // "Do you or someone you know cosplay any of the following? … Come be part of the Christkindlmarkt" casts
+  // costumed performers, not an artist; "cosplay" is a keyword, so it otherwise reads as hair/makeup (Oct 27 audit).
+  const castingCosplayers =
+    /\b(do|does) (you|anyone)( or someone you know)? cosplay\b|\b(looking for|seeking|need|needed|wanted|calling( all)?)\b[^.!?\n]{0,30}\bcosplayers\b|\bcosplayers (needed|wanted)\b/i.test(post.text) &&
+    !wantsArtist && !/\b(makeup|make up|hmu|mua|sfx)\b/i.test(post.text);
   if (
     facts.author_role === "seeking_service" && !hasOffer && !stylistJob && !onlyWantsModels &&
     sentenceAsksForService(post.text, ["haircut", "haircuts", "hair cut", "hair cuts", "barber", "barbershop", "taper fade", "hair trim"])
@@ -415,6 +423,8 @@ export async function classifyPost(
   else if (askingAboutExperience) reasons.push("Asking about others' experience with a business, not looking for someone");
   // "Looking for licensed barber(s)" is a shop recruiting (booth rent, "join our team"), not a client.
   else if (/\blooking for (a |an )?licensed barbers?\b/i.test(post.text)) reasons.push("A barbershop hiring, not someone wanting a haircut");
+  else if (lookingForShopJob) reasons.push("A barber or stylist looking for a job, not someone wanting a haircut");
+  else if (castingCosplayers) reasons.push("Casting cosplayers or performers, not hiring a hair or makeup artist");
   else if (!facts.hiring_for_hair_or_makeup || !(hairMakeupEvidence || passedOnHairMakeup)) {
     reasons.push("Not asking for hair or makeup (e.g. a casting call, photographer, or other vendor request)");
   }

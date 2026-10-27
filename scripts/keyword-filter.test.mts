@@ -37,6 +37,8 @@ const shouldPass = [
   "What do I need for prom pictures?",
   // an artist handing off a gig far away (Oct 20, face painters group)
   "Anyone located in Burley? I was contacted for a grand opening in Burley on Oct 30 in the evening. Any located near there and available?",
+  // a time-only availability ask (Oct 25, face painters group)
+  "Anyone have availability for October 31st 4PM-6PM in south Salt Lake City ?",
 ];
 const shouldNotPass = [
   "Fair prices on chairs and tables for rent!",
