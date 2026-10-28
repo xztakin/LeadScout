@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test:email": "node --import tsx --conditions=react-server --test scripts/facebook-email.test.mts",
+    "test:login": "node --import tsx --conditions=react-server --test scripts/facebook-login-flow.test.mts",
     "db:reset": "node --env-file-if-exists=.env.local -e \"for (const f of ['','-wal','-shm']) require('fs').rmSync((process.env.DATABASE_PATH||'data/leadscout.db')+f,{force:true}); console.log('Database deleted; it is re-created with default settings on next start.')\"",
     "check:llm": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/check-llm.mts",
     "facebook:login": "tsx --env-file-if-exists=.env.local --conditions=react-server --tsconfig tsconfig.json scripts/facebook-login.mts",

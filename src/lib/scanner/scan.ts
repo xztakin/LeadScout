@@ -7,6 +7,7 @@ import { ingestPosts } from "@/lib/pipeline/process";
 import { automatedSources, type AutomatedLeadSource, type RawPost } from "@/lib/sources";
 import { postKeys } from "@/lib/dedup";
 import { preventIdleSleep } from "@/lib/sleep";
+import { jitteredGapMinutes, startDelayMs } from "./jitter";
 import { prefilterReason } from "./prefilter";
 import { linkPostsToLeads, recordPosts, type PostOutcome } from "@/lib/db/posts";
 import { finishScanRun, finishSourceRun, startScanRun, startSourceRun, type RunTrigger } from "@/lib/db/runs";
@@ -116,6 +117,16 @@ async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
   console.log(`[scan] starting scan of ${sources.length} source(s)`);
   const summaries: SourceScanSummary[] = [];
   const runId = startScanRun(trigger);
+  // Scheduled scans wait a random few minutes before the first Facebook browser source starts.
+  let startDelayed = trigger !== "scheduled";
+  const beforeJitteredStart = async () => {
+    if (startDelayed) return;
+    startDelayed = true;
+    const delay = startDelayMs();
+    if (delay < 1000) return;
+    console.log(`[scan] waiting ${Math.round(delay / 1000)}s before the Facebook browser scans (timing jitter)`);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  };
   for (const source of sources) {
     const state = states.find((s) => s.source_id === source.id);
     sourcesRunning.set(source.id, new Date().toISOString());
@@ -123,7 +134,7 @@ async function scanAll(trigger: RunTrigger): Promise<SourceScanSummary[]> {
     try {
       // Waits if the same source is already running (e.g. an instant new-email check).
       const summary = await withSourceLock(source.id, async () =>
-        scanSource(source, settings, (await listSourceStates()).find((s) => s.source_id === source.id) ?? state),
+        scanSource(source, settings, (await listSourceStates()).find((s) => s.source_id === source.id) ?? state, { beforeJitteredStart }),
       );
       summaries.push(summary);
       finishSourceRun(runId, source.id, summary);
@@ -184,7 +195,7 @@ async function scanSource(
   source: AutomatedLeadSource,
   settings: BusinessSettings,
   state: SourceState | undefined,
-  { ignoreInterval = false } = {},
+  { ignoreInterval = false, beforeJitteredStart }: { ignoreInterval?: boolean; beforeJitteredStart?: () => Promise<void> } = {},
 ): Promise<SourceScanSummary> {
   const summary: SourceScanSummary = {
     sourceId: source.id,
@@ -207,18 +218,22 @@ async function scanSource(
   if (!ignoreInterval && source.minIntervalMinutes && state?.last_run_at) {
     // A failed run (e.g. the browser couldn't start) is retried sooner than a successful one is repeated.
     const failed = Boolean(state.last_error) && state.last_success_at !== state.last_run_at;
-    const minutes = failed ? Math.min(source.minIntervalMinutes, RETRY_AFTER_FAILURE_MINUTES) : source.minIntervalMinutes;
+    const minutes = failed
+      ? Math.min(source.minIntervalMinutes, RETRY_AFTER_FAILURE_MINUTES)
+      : source.jitter ? jitteredGapMinutes(source.id, source.minIntervalMinutes, state.last_run_at) : source.minIntervalMinutes;
     // Scans start on a fixed clock, and last_run_at is stamped a little after the slot starts: a
     // little grace (up to 5 min) keeps a source due at :20 from slipping to the next slot.
     const graceMs = Math.min(5, minutes / 4) * 60 * 1000;
     const nextRun = Date.parse(state.last_run_at) + minutes * 60 * 1000 - graceMs;
     if (Date.now() < nextRun) {
       const time = new Date(nextRun).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      const why = failed ? `last run failed; retrying after ${time}` : `ran recently; runs at most every ${source.minIntervalMinutes} min, next after ${time}`;
+      const every = source.jitter ? `about every ${source.minIntervalMinutes} min (varied)` : `at most every ${source.minIntervalMinutes} min`;
+      const why = failed ? `last run failed; retrying after ${time}` : `ran recently; runs ${every}, next after ${time}`;
       log(source.id, `skipped: ${why}`);
-      return { ...summary, status: "skipped", message: failed ? `Last run failed; retrying after ${time}.` : `Runs at most every ${source.minIntervalMinutes} min; next after ${time}.` };
+      return { ...summary, status: "skipped", message: failed ? `Last run failed; retrying after ${time}.` : `Runs ${every}; next after ${time}.` };
     }
   }
+  if (source.jitter) await beforeJitteredStart?.();
 
   const startedAt = new Date().toISOString();
   const started = Date.now();

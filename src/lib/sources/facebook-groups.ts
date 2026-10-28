@@ -51,6 +51,7 @@ export const facebookGroupsSource: AutomatedLeadSource = {
   id: "facebook-groups",
   label: "Facebook groups (browser, opt-in)",
   kind: "automated",
+  jitter: true,
   get minIntervalMinutes() {
     return intervalMinutes();
   },

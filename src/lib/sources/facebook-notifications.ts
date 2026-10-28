@@ -30,6 +30,7 @@ export const facebookNotificationsSource: AutomatedLeadSource = {
   id: "facebook-notifications",
   label: "Facebook notifications (browser, opt-in)",
   kind: "automated",
+  jitter: true,
   // Runs with every scan (SCAN_INTERVAL_MINUTES) unless set.
   get minIntervalMinutes() {
     return Number(process.env.FACEBOOK_NOTIFICATIONS_INTERVAL_MINUTES) || undefined;

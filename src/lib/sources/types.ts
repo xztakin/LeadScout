@@ -60,6 +60,11 @@ export interface AutomatedLeadSource {
   missingConfig(settings: BusinessSettings): string | null;
   /** Minimum minutes between runs, enforced by the scanner even for "Scan now". */
   minIntervalMinutes?: number;
+  /**
+   * Vary when it runs (FACEBOOK_SCAN_JITTER, FACEBOOK_SCAN_START_JITTER_MINUTES) so a browser
+   * session doesn't visit on an exact clock, e.g. every 30 minutes on the dot.
+   */
+  jitter?: boolean;
   /** True if the source already searches for relevant posts, so the keyword filter is skipped. */
   prefiltered?: boolean;
   scan(context: ScanContext): Promise<ScanResult>;
