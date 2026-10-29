@@ -281,3 +281,28 @@ test("facebook:login: saved profile → authenticator code (remembered password)
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("an account notice over the feed (Oct 28 'What happened') is closed, not treated as a block", { timeout: 30_000 }, async () => {
+  const { assertFacebookAccess } = await import("../src/lib/sources/facebook-access.ts");
+  const browser = await chromium.launch({ headless: true });
+  const log = console.log;
+  console.log = () => {};
+  try {
+    const context = await browser.newContext();
+    await context.route("**/*", (route) => route.fulfill({ status: 200, contentType: "text/html", body: page(`
+      <div role="feed"><div><p>Looking for a makeup artist</p></div></div>
+      <div role="dialog" id="notice">
+        <h2>What happened</h2><p>Oct 28, 2026</p><p>You can no longer request a review</p>
+        <p>You couldn't create multiple sessions</p><p>Ended on Oct 29, 2026</p>
+        <div role="button" aria-label="Close" onclick="document.getElementById('notice').remove()">×</div>
+        <div role="button">See why</div>
+      </div>`) }));
+    const tab = await context.newPage();
+    await tab.goto("https://www.facebook.com/groups/123");
+    await assertFacebookAccess(tab);
+    assert.equal(await tab.locator('[role="dialog"]').count(), 0);
+  } finally {
+    console.log = log;
+    await browser.close();
+  }
+});
