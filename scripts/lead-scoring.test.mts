@@ -67,7 +67,7 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["experience at a salon", false, "Has anyone gotten their hair done at Ulta? Specifically the one in Orem and American Fork?"],
   // Oct 19-20 audits: the owner's Ulta ruling, and a face painter handing off a gig in the travel area.
   ["asks about a salon", false, "Has anyone gotten their hair done at Ulta? Specifically the one in Orem and American Fork?"],
-  ["face painter hands off Burley gig", true, "Anyone located in Burley? I was contacted for a grand opening in Burley on Oct 30 in the evening. Any located near there and available?", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
+  ["face painter hands off Burley gig", true, "Anyone located in Burley? I was contacted for a grand opening in Burley on Dec 30 in the evening. Any located near there and available?", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
   // Oct 25 audit: shop equipment isn't a haircut, and a model looking for photographers isn't hiring.
   ["barber chair repair", false, "I’m looking for someone that fixes barber chairs. Please dm or tag any that might be able to help. Thanks", undefined, "Utah Barber Network"],
   ["model building TFP portfolio", false, "Building My Modeling Portfolio! | TFP \nI’m looking to start building my modeling portfolio and would love to connect with photographers in the Layton, Ogden, or Farmington area who are open to TFP collaborations!\nI’m primarily interested in commercial/lifestyle modeling, beauty, and hair modeling, but I’m very open to creative ideas and trying different styles!\nFeel free to comment or message me if you’re interested!", undefined, "Utah Modeling Network - Photographers Models HMUAs Videographers TFP & Paid"],
@@ -78,6 +78,9 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["face painters: anyone have availability", true, "Anyone have availability for December 12th 4PM-6PM in south Salt Lake City ?", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
   ["barber looking for a shop", false, "Any shops looking for barbers near sandy?", undefined, "Utah Barber Network"],
   ["casting cosplayers for a market", false, "Do you or someone you know cosplay any of the following? The Grinch, Buddy the Elf, Jack Frost, Elsa and Anna, Krampus, Mrs. Claus, Elves ... Come be part of the first German-style Christkindlmarkt in Downtown Provo on December 10th-12th. Whether your willing to come pro bono or have a minimum fee, please let us know at the form link", undefined, "Cosplay Utah"],
+  // Oct 31 audit: an event listing that names face painting isn't asking for anyone.
+  ["yard sale listing with face painting", false, "Halloween Yard Sale Cotton candy and face painting 865 N 325 W", undefined, "Utah Moms"],
+  ["any SFX artists available", true, "Any SFX Artists have some available tomorrow DM please and thank you", 50, "Utah Modeling Network - Photographers Models HMUAs Videographers TFP & Paid"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

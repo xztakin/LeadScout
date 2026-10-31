@@ -294,7 +294,11 @@ export async function classifyPost(
   // A verified ask for hair or makeup is a request even without "looking for" wording
   // ("looking to put together a shoot ... hair/makeup artist").
   const hairMakeupAsk = (raw.hiring_for_hair_or_makeup || requestNamesService) && hairMakeupEvidence;
-  const hasRequest = quotedRequest || (!hasOffer && (requestWording || hairMakeupAsk));
+  // ...but only when the post asks for something at all. "Halloween Yard Sale · Cotton candy and face
+  // painting · 865 N 325 W" names a service with no ask: an event listing (Oct 31 audit).
+  const askSignal =
+    /\?|\b(i|we)('?m| am| are|'re)?\s+(really\s+)?(need|needing|want|wanting|looking|would love|hoping|searching|seeking)\b|\b(need|needing|needed|wanted|seeking|recs?|recommend\w*|suggestions?|help|available|availability)\b|\b(any|anyone|anybody|who)\b/i.test(post.text);
+  const hasRequest = quotedRequest || (!hasOffer && (requestWording || (hairMakeupAsk && askSignal)));
   const facts: Facts = { ...raw };
   if (requestNamesService) facts.hiring_for_hair_or_makeup = true;
   if (hasRequest && !hasOffer) facts.author_role = "seeking_service";
