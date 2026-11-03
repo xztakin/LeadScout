@@ -82,6 +82,19 @@ const fresh = [
 const third = await scan("third scan, 2 new posts on top", [...fresh, ...basePosts]);
 console.log(`returned ${third.length} posts (want 2): ${third.map((p) => p.authorName).join(", ")}`);
 
+// Nov 3: a post an admin approves late appears at its original time, below posts already read.
+const withLate = (author: string) => {
+  const list = [...fresh, ...basePosts];
+  list.splice(7, 0, { a: author, t: (list[6].t + list[7].t) / 2, x: `${author}: does anyone know a hairstylist who can do an updo for my sister's wedding in Orem on Dec 12?` });
+  return list;
+};
+const late = await scan("fourth scan, a late-approved post below posts already read", withLate("Late Bride"));
+console.log(`returned ${late.length} posts (want 1): ${late.map((p) => p.authorName).join(", ")}`);
+process.env.FACEBOOK_LATE_POST_HOURS = "0";
+const lateOld = await scan("fifth scan, same but with the late-post window off", withLate("Later Bride"));
+console.log(`returned ${lateOld.length} posts (want 0: without the window it stops at the first posts already read)`);
+delete process.env.FACEBOOK_LATE_POST_HOURS;
+
 // --- Parallel: three different groups read at once in tabs of one browser (as the scanner does).
 {
   const groupPosts = (tag: string) =>

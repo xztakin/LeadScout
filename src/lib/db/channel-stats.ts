@@ -111,12 +111,24 @@ export function seenPostKeys(source: string, channelKey: string): Set<string> {
   return new Set(rows.map((r) => r.post_key));
 }
 
-/** Remembers posts read in a channel (refreshing the time on ones seen again). */
+/** When each post in a channel was first read (ms), for the late-post window in the group reader. */
+export function seenPostTimes(source: string, channelKey: string): Map<string, number> {
+  const rows = db()
+    .prepare("select post_key, seen_at from channel_seen_posts where source = ? and channel_key = ?")
+    .all(source, channelKey) as { post_key: string; seen_at: string }[];
+  return new Map(rows.map((r) => [r.post_key, Date.parse(r.seen_at)]));
+}
+
+/**
+ * Remembers posts read in a channel. Keeps the time a post was first read (passing it again in a
+ * later scan doesn't refresh it): the group reader uses that to tell posts it read recently, which
+ * a late-approved post can still appear among, from ones it read long ago (Nov 3).
+ */
 export function rememberSeenPosts(source: string, channelKey: string, postKeys: string[]): void {
   const database = db();
   const upsert = database.prepare(
     `insert into channel_seen_posts (source, channel_key, post_key) values (?, ?, ?)
-     on conflict (source, channel_key, post_key) do update set seen_at = excluded.seen_at`,
+     on conflict (source, channel_key, post_key) do nothing`,
   );
   database.transaction(() => {
     for (const key of new Set(postKeys)) upsert.run(source, channelKey, key);

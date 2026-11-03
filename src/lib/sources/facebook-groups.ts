@@ -8,7 +8,7 @@ import { facebookProfileDir, facebookHeadless, openFacebookBrowser } from "./fac
 import { scrollFacebookFeed, pauseToRead } from "./facebook-scroll";
 import { sleepWatch } from "@/lib/sleep";
 import { skipFacebookGroup } from "@/lib/db/facebook-group-skips";
-import { postDatePoints, recordChannelScan, rememberPostDates, rememberSeenPosts, seenPostKeys } from "@/lib/db/channel-stats";
+import { postDatePoints, recordChannelScan, rememberPostDates, rememberSeenPosts, seenPostTimes } from "@/lib/db/channel-stats";
 import { numericPostId, PostDateChecker } from "./facebook-post-dates";
 import { facebookBaseMinutes, rankChannels } from "@/lib/scanner/group-tiers";
 import { facebookGroupId } from "./facebook-group-id";
@@ -37,6 +37,10 @@ const lookbackDays = () => Math.max(1, Number(process.env.FACEBOOK_LOOKBACK_DAYS
 const maxScrolls = () => Math.min(100, Math.max(1, Number(process.env.FACEBOOK_MAX_SCROLLS || 50)));
 /** How many groups to read at once (separate tabs, same login). More is faster but busier-looking. */
 const groupConcurrency = () => Math.min(4, Math.max(1, Number(process.env.FACEBOOK_GROUP_CONCURRENCY || 1)));
+/** How long after first reading a post a late-approved post may still appear above it (FACEBOOK_LATE_POST_HOURS). */
+const latePostHours = () => Math.max(0, Number(process.env.FACEBOOK_LATE_POST_HOURS ?? 48));
+/** Most already-read posts in a row to look past for late-approved ones before stopping. */
+const maxSeenRun = () => Math.max(3, Number(process.env.FACEBOOK_MAX_SEEN_RUN || 25));
 export const groupDelayMs = () => Math.max(5, Number(process.env.FACEBOOK_GROUP_DELAY_SECONDS || 5)) * 1000;
 
 interface ExtractedPost {
@@ -269,7 +273,7 @@ export async function readGroup(
     (post) => {
       if (onPost && (!post.postedAt || post.postedAt.getTime() >= cutoff)) onPost(toRaw(post));
     },
-    seenPostKeys("facebook", groupKey),
+    seenPostTimes("facebook", groupKey),
     dates,
   );
   rememberSeenPosts("facebook", groupKey, read.readKeys);
@@ -315,11 +319,13 @@ async function readFeed(
   cutoff: number,
   log: (message: string) => void,
   onPost?: (post: CollectedPost) => void,
-  seenBefore: Set<string> = new Set(),
+  seenBefore: Map<string, number> = new Map(),
   dates: PostDateChecker = new PostDateChecker(),
 ): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string; readKeys: string[] }> {
   const readKeys: string[] = [];
   let seenInARow = 0;
+  let seenRun = 0;
+  const settledBefore = Date.now() - latePostHours() * 60 * 60 * 1000;
   const posts: CollectedPost[] = [];
   const processed = new Set<string>();
   // Feed slots already handled (read, or still empty after one retry). Facebook appends slots and
@@ -365,17 +371,25 @@ async function readFeed(
       if (fingerprint.length < 10 || processed.has(fingerprint)) continue;
       processed.add(fingerprint);
 
-      // Stop once we reach posts an earlier scan already read: the feed is newest-first, so
+      // Stop once we reach posts an earlier scan read long enough ago: the feed is newest-first, so
       // everything below them was read too. Three in a row, so one old pinned post doesn't stop it.
+      // Posts first read within the late-post window don't count: a post an admin approves hours
+      // after it was written appears at its original time, below posts already read (Nov 3: two
+      // posts in "Looking for Hair in Utah" were never read). Skipping read posts is cheap (no
+      // hover or click), but cap the run of them so a busy group isn't scrolled end to end.
       const key = seenKeyOf(fingerprint);
       readKeys.push(key);
-      if (seenBefore.has(key)) {
-        if (++seenInARow >= 3) {
+      const firstSeen = seenBefore.get(key);
+      if (firstSeen !== undefined) {
+        seenRun++;
+        if (firstSeen < settledBefore) seenInARow++;
+        if (seenInARow >= 3 || seenRun >= maxSeenRun()) {
           return { posts, scrolls: scroll, reason: `reached posts read in an earlier scan (${posts.length} new)`, readKeys };
         }
         continue;
       }
       seenInARow = 0;
+      seenRun = 0;
 
       // Expand a truncated post (check first; clicking a missing button would wait for it).
       const seeMore = item.locator('div[role="button"]').filter({ hasText: /^See more$/ }).first();
