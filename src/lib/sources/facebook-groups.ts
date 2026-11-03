@@ -15,6 +15,7 @@ import { facebookGroupId } from "./facebook-group-id";
 import { firstPostTime } from "./facebook-time";
 import { contentHash, normalizeFacebookUrl } from "./normalize";
 import type { AutomatedLeadSource, RawPost } from "./types";
+import { postOpsAlert } from "@/lib/ops-alerts";
 
 /**
  * OPT-IN: reads recent posts from Facebook groups you've joined, using a real browser
@@ -117,6 +118,10 @@ export const facebookGroupsSource: AutomatedLeadSource = {
       const workers = Math.min(groupConcurrency(), total);
       if (workers > 1) fbLog(`reading ${workers} groups at a time`);
       let next = 0;
+      // Groups whose feed stopped loading after 0-2 posts: when most do, something on the page
+      // (an overlay, a layout change) is blocking the reader, and every group is being missed.
+      let groupsRead = 0;
+      let nearEmpty = 0;
       let sessionError: FacebookSessionError | null = null;
       // Set when the computer went to sleep mid-group: stop rather than limp through the brief
       // maintenance wakes, and leave the remaining groups due for the next scan.
@@ -135,7 +140,10 @@ export const facebookGroupsSource: AutomatedLeadSource = {
           const slept = sleepWatch();
           try {
             // With emit, each post goes to the scanner the moment it's read (instant alerts).
-            const groupPosts = await readGroup(page, groupUrl, emit ? (post) => emit([post]) : undefined, workers > 1 ? label : undefined);
+            const result = await readGroupWithStatus(page, groupUrl, emit ? (post) => emit([post]) : undefined, workers > 1 ? label : undefined);
+            const groupPosts = result.posts;
+            groupsRead++;
+            if (result.stalled && result.read <= 2) nearEmpty++;
             posts.push(...groupPosts);
             recordChannelScan("facebook", facebookGroupId(groupUrl), groupPosts[0]?.channel ?? null, groupPosts.length);
             const withLinks = groupPosts.filter((p) => !p.externalId.startsWith("fbtext:")).length;
@@ -165,6 +173,12 @@ export const facebookGroupsSource: AutomatedLeadSource = {
       const pages = [firstPage, ...(await Promise.all(Array.from({ length: workers - 1 }, () => context.newPage())))];
       await Promise.all(pages.map(worker));
 
+      if (groupsRead >= 4 && nearEmpty / groupsRead >= 0.5) {
+        const message = `${nearEmpty} of ${groupsRead} groups showed only 0-2 posts before the feed stopped loading. Something may be covering or breaking the group feed, so new posts are being missed.`;
+        fbLog(`warning: ${message}`);
+        warnings.push(message);
+        alertFeedOutage(message);
+      }
       if (asleep) warnings.push("Stopped early: the computer went to sleep. The remaining groups will be read on the next scan.");
       if (sessionError) {
         markFacebookVerificationRequired(facebookProfileDir());
@@ -183,6 +197,14 @@ export const facebookGroupsSource: AutomatedLeadSource = {
     return { posts: emit ? [] : posts, warnings };
   },
 };
+
+let lastOutageAlertAt = 0;
+/** Posts a feed-outage warning to the alerts channel, at most once every 6 hours while it lasts. */
+function alertFeedOutage(message: string) {
+  if (Date.now() - lastOutageAlertAt < 6 * 60 * 60 * 1000) return;
+  lastOutageAlertAt = Date.now();
+  void postOpsAlert(`⚠️ **Facebook group feeds look broken:** ${message} Check the scanner's browser window.`);
+}
 
 function groupBaseUrl(raw: string): { base: string; slug: string } {
   const match = raw.match(/facebook\.com\/groups\/([^/?#]+)/i);
@@ -208,6 +230,19 @@ export async function readGroup(
   onPost?: (post: RawPost) => void,
   label?: string,
 ): Promise<RawPost[]> {
+  return (await readGroupWithStatus(page, groupUrl, onPost, label)).posts;
+}
+
+/**
+ * readGroup, also telling whether the feed stopped loading before the read was complete (before
+ * reaching posts past the lookback or posts read in an earlier scan).
+ */
+export async function readGroupWithStatus(
+  page: Page,
+  groupUrl: string,
+  onPost?: (post: RawPost) => void,
+  label?: string,
+): Promise<{ posts: RawPost[]; stalled: boolean; read: number }> {
   // With groups read in parallel, prefix each line with the group so the log stays readable.
   const log = (message: string) => fbLog(label ? `  [${label}] ${message.trimStart()}` : message);
   const { base, slug } = groupBaseUrl(groupUrl);
@@ -276,7 +311,17 @@ export async function readGroup(
     seenPostTimes("facebook", groupKey),
     dates,
   );
-  rememberSeenPosts("facebook", groupKey, read.readKeys);
+  // A read cut short (the feed stopped loading before reaching posts read earlier or past the
+  // lookback) doesn't count as having read those posts: remembering them would leave a layer of
+  // "already read" posts on top with a gap below, and the next working scan would stop there and
+  // never read what was posted in the gap. That's how the Oct 24-31 feed outage (0-1 posts per
+  // read) hid the Oct 27 "Looking for Utah's best MUA" request in Utah Weddings. Reading them
+  // again is harmless: the scanner skips posts it has already analyzed.
+  if (read.stalled && !read.reachedSeen) {
+    log(`  feed stopped loading before reaching posts read earlier; not marking these ${read.readKeys.length} post(s) as read`);
+  } else {
+    rememberSeenPosts("facebook", groupKey, read.readKeys);
+  }
   rememberPostDates("facebook", groupKey, dates.newPoints());
   if (dates.corrected) log(`  corrected ${dates.corrected} post date(s) that didn't fit the group's post ids`);
   const extracted = read.posts;
@@ -290,7 +335,7 @@ export async function readGroup(
       (undated ? ` (${undated} with no readable time, kept)` : ""),
   );
 
-  return recent.map(toRaw);
+  return { posts: recent.map(toRaw), stalled: !!read.stalled, read: extracted.length };
 }
 
 /** Stable key for "already read" checks: the post's opening text, normalized (available before hovering). */
@@ -321,8 +366,9 @@ async function readFeed(
   onPost?: (post: CollectedPost) => void,
   seenBefore: Map<string, number> = new Map(),
   dates: PostDateChecker = new PostDateChecker(),
-): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string; readKeys: string[] }> {
+): Promise<{ posts: CollectedPost[]; scrolls: number; reason: string; readKeys: string[]; stalled?: boolean; reachedSeen?: boolean }> {
   const readKeys: string[] = [];
+  let reachedSeen = false;
   let seenInARow = 0;
   let seenRun = 0;
   const settledBefore = Date.now() - latePostHours() * 60 * 60 * 1000;
@@ -381,6 +427,7 @@ async function readFeed(
       readKeys.push(key);
       const firstSeen = seenBefore.get(key);
       if (firstSeen !== undefined) {
+        reachedSeen = true;
         seenRun++;
         if (firstSeen < settledBefore) seenInARow++;
         if (seenInARow >= 3 || seenRun >= maxSeenRun()) {
@@ -476,7 +523,7 @@ async function readFeed(
     }
 
     if (processed.size === before) {
-      if (++stalls >= 3) return { posts, scrolls: scroll, reason: `no more posts loading (${posts.length} read)`, readKeys };
+      if (++stalls >= 3) return { posts, scrolls: scroll, reason: `no more posts loading (${posts.length} read)`, readKeys, stalled: true, reachedSeen };
     } else {
       stalls = 0;
     }

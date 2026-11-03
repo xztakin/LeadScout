@@ -21,7 +21,8 @@ const basePosts = [
   ...Array.from({ length: 8 }, (_, i) => ({ a: `Old ${i}`, t: now - (8 + i) * D, x: `Old post ${i}: someone sold a dress, nothing to see here at all` })),
 ];
 const scramble = (s: string) => s.split("").map((c) => c + "͏").join("");
-const page_ = (posts: typeof basePosts) => `<!doctype html><html><head><title>(20+) Utah Weddings | Facebook</title><style>
+// limit: the feed stops loading after this many posts (an overlay or broken page, as Oct 24-31).
+const page_ = (posts: typeof basePosts, limit = Infinity) => `<!doctype html><html><head><title>(20+) Utah Weddings | Facebook</title><style>
 body{margin:0} #nav{position:fixed;left:0;top:0;width:300px;height:100vh;overflow-y:auto;overscroll-behavior:contain}
 #main{margin-left:320px;width:700px} .slot{min-height:500px} #tip{position:fixed;bottom:0;right:0;pointer-events:none}
 </style></head><body><div id="nav">${"<div style='height:40px'>x</div>".repeat(80)}</div>
@@ -44,7 +45,7 @@ function render(slot, p) {
     tip.textContent = p.when; };
   ts.onmouseleave = () => { console.log("leave " + p.a); document.getElementById("tip")?.remove(); };
 }
-function more() { for (let i = 0; i < 3 && shown < posts.length; i++, shown++) { const slot = document.createElement("div"); slot.className = "slot"; slot.dataset.i = shown; feed.appendChild(slot); render(slot, posts[shown]); } }
+function more() { for (let i = 0; i < 3 && shown < Math.min(posts.length, ${limit}); i++, shown++) { const slot = document.createElement("div"); slot.className = "slot"; slot.dataset.i = shown; feed.appendChild(slot); render(slot, posts[shown]); } }
 more();
 addEventListener("scroll", () => {
   if (innerHeight + scrollY > document.body.scrollHeight - 800) setTimeout(more, 200);
@@ -55,13 +56,13 @@ addEventListener("scroll", () => {
 });
 </script></body></html>`;
 
-async function scan(label: string, posts: typeof basePosts) {
+async function scan(label: string, posts: typeof basePosts, { limit = Infinity, group = "569970016490615" } = {}) {
   const browser = await chromium.launch(); const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
-  const html = page_(posts);
+  const html = page_(posts, limit);
   await context.route("**/*", (r) => new URL(r.request().url()).hostname === "www.facebook.com" ? r.fulfill({ contentType: "text/html; charset=utf-8", body: html }) : r.abort());
   console.log(`\n=== ${label}`);
-  const out = await readGroup(page, "https://www.facebook.com/groups/569970016490615");
+  const out = await readGroup(page, `https://www.facebook.com/groups/${group}`);
   await browser.close();
   return out;
 }
@@ -94,6 +95,29 @@ process.env.FACEBOOK_LATE_POST_HOURS = "0";
 const lateOld = await scan("fifth scan, same but with the late-post window off", withLate("Later Bride"));
 console.log(`returned ${lateOld.length} posts (want 0: without the window it stops at the first posts already read)`);
 delete process.env.FACEBOOK_LATE_POST_HOURS;
+
+// Missed lead, Oct 27 2026: "Looking for Utah's best MUA" in Utah Weddings
+// (facebook.com/groups/569970016490615/permalink/3683254991828753), ~15:00 MDT. Caught only
+// through its cross-post in Modeling Utah. From Oct 24 to 31 group feeds often stopped loading
+// after 0-1 posts. Each of those scans saved the top post as read, and once the feed worked again
+// the reader stopped at those posts ("reached posts read in an earlier scan") without reading
+// the request below them. The late-post window is off here so this checks the stall rule alone.
+{
+  process.env.FACEBOOK_LATE_POST_HOURS = "0";
+  const group = "888888888888888";
+  const filler = (i: number, hoursAgo: number) => ({ a: `Member ${i}`, t: now - hoursAgo * H, x: `Member ${i}: congrats to all the couples this weekend, the venue photos look amazing ${i}` });
+  const mua = { a: "MUA Seeker", t: now - 9 * H, x: "Looking for Utahs best MUA. As a long time friend of the group and past MUA I'm looking for someone out of this world. The MUA we wanted is unresponsive. Please post links to portfolios or you will not be considered! This will be for a wedding!!" };
+  const [o1, o2, o3, o4] = [filler(1, 8), filler(2, 7), filler(3, 6), filler(4, 1)];
+  await scan("missed-lead: before the outage, a full read", basePosts, { group });
+  // During the outage the feed shows only its top post; three scans each save the newest one.
+  for (const [i, top] of [[o1, mua], [o2, o1, mua], [o3, o2, o1, mua]].entries()) {
+    await scan(`missed-lead: outage scan ${i + 1}, feed stops after 1 post`, [...top, ...basePosts], { limit: 1, group });
+  }
+  const recovered = await scan("missed-lead: feed works again", [o4, o3, o2, o1, mua, ...basePosts], { group });
+  const found = recovered.some((p) => p.authorName === "MUA Seeker");
+  console.log(`returned ${recovered.length} posts (want 5: Member 4, 3, 2, 1 and the MUA request) | MUA request found: ${found}`);
+  delete process.env.FACEBOOK_LATE_POST_HOURS;
+}
 
 // --- Parallel: three different groups read at once in tabs of one browser (as the scanner does).
 {
