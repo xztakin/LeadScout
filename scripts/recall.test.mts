@@ -18,7 +18,7 @@ const cases: [string, boolean, string][] = [
   ["theater period looks", true, "Hiring: need someone to do period-accurate looks for 8 actors in a community theater play in American Fork in March, paid"],
   ["bridal updos", true, "Any recs for someone who does bridal updos in Utah County? Getting married 3/14/27"],
   ["bridesmaids getting ready", true, "Does anyone have someone they love for doing bridesmaids on the wedding morning? Orem, August 2027"],
-  ["halloween gore, will pay", true, "need someone to help w/ my halloween look this year, want something gory for a party on Oct 31, will pay! SLC"],
+  ["zombie gore, will pay", true, "need someone to help w/ my zombie look, want something gory for a costume party on Dec 19, will pay! SLC"],
   ["DJ request (passes filter, must be rejected)", false, "Looking for a DJ for our wedding in Lehi next June, any recommendations?"],
 ];
 let fails = 0;

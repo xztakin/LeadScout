@@ -81,6 +81,13 @@ const cases: [string, boolean, string, number?, string?][] = [
   // Oct 31 audit: an event listing that names face painting isn't asking for anyone.
   ["yard sale listing with face painting", false, "Halloween Yard Sale Cotton candy and face painting 865 N 325 W", undefined, "Utah Moms"],
   ["any SFX artists available", true, "Any SFX Artists have some available tomorrow DM please and thank you", 50, "Utah Modeling Network - Photographers Models HMUAs Videographers TFP & Paid"],
+  // Nov 6 audit: a vendor giveaway and a storefront-rental survey aren't requests; a painter wanted in the
+  // face painters group and hair color paid in photography trade are.
+  ["vendor wedding giveaway", false, "THE ULTIMATE WEDDING GIVEAWAY go to my instagram @jadeheartfilms Utah brides & engaged couples, this one is for YOU! We’ve teamed up with an incredible group of wedding vendors to give THREE LUCKY COUPLES the chance to win amazing wedding services, special discounts, and experiences to help make your dream wedding come to life! From wedding films and photography to florals, planning, beauty, and so much more… there’s something special in every prize package! 3 WINNERS · 3 PRIZE PACKAGES ♡ HOW TO ENTER ♡ 1. Follow all participating vendors tagged below. 2. Like this post. 3. Tag your engaged friends in the comments."],
+  ["storefront rental survey", false, "Vendors!! I need your input! We are working on creating a new multipurpose event center and we’d love your input on an additional rental space! Our building has a 293 sq ft extra storefront space and we’re trying to decide what to do with it! We are considering making it rentable for a vendor (ie baker, photographer, MUA, etc). Can you take our survey and let us know what kinds of things you’d want in a rental space if you were to have one?"],
+  ["painter wanted, face painters", true, "Looking for a painter 7:30am-2:30", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
+  ["trade photos for hair color", true, "Hi! I’m looking to trade photography for hair coloring! I’m wanting to take my hair darker for the winter! I could do family photos, a couples photoshoot, or a business brand session. Lmk if you’re interested in trading!", 50, "Utah Hair & Makeup Artists"],
+  ["trade getting hair done", true, "Looking to get my hair dyed darker for the winter!! I’m based in Utah county. I’d love to trade getting my hair done for a photoshoot. I could do family photos, you and your partner, branding, or something else!! Anyone interested?", 50, "Looking for Hair! (Utah)"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

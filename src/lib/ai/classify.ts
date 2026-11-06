@@ -382,9 +382,17 @@ export async function classifyPost(
     // "Anyone have availability for October 31st 4PM-6PM in south Salt Lake City?" (Oct 25) names only a time.
     /\b(any(one|body)?|who'?s|who is)\s+(available|free|open)\b|\b(any(one|body)?|who)\s+(have|has)\s+(any\s+)?(availability|openings?|time)\b/i.test(post.text) &&
     /\b(party|birthday|event|festival|carnival|fair|wedding|shoot|opening|celebration|halloween|trunk or treat|tomorrow|tonight|today)\b|\b\d{1,2}(:\d{2})?\s?(am|pm)\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\b\d{1,2}\/\d{1,2}\b/i.test(post.text);
+  // "Looking for a painter 7:30am-2:30" in a face painters group asks for the group's own work (Nov 6 audit).
+  const askingForPainter =
+    /\b(face ?paint\w*|makeup|make-up|mua|hmua|sfx)\b/i.test(post.channel ?? "") && !hasOffer &&
+    /\b(looking for|need|needing|iso|seeking|want)\b[^.!?\n]{0,20}\b(face )?painters?\b/i.test(post.text);
+  // "Looking to trade photography for hair coloring" / "I'd love to trade getting my hair done for a photoshoot"
+  // wants hair done, paid in trade: a collab request, a lead (Nov 6 audit). Not "trade my hair services for photos".
+  const tradingForHairMakeup =
+    /\btrad(e|ing)\b[^.!?\n]{0,60}\bfor\s+(my\s+)?(hair|makeup|make-up|make up)\b|\btrad(e|ing)\s+(for\s+)?(getting|get)\s+my\s+(hair|makeup)\b/i.test(post.text);
   const passedOnHairMakeup =
     (passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`)) ||
-    askingWhoIsAvailable;
+    askingWhoIsAvailable || askingForPainter || tradingForHairMakeup;
   if (passedOnHairMakeup) {
     facts.author_role = "seeking_service";
     facts.hiring_for_hair_or_makeup = true;
@@ -417,6 +425,14 @@ export async function classifyPost(
   ).test(post.text);
   const asksForArtist =
     /\b(looking for|in search of|iso|needs?|needed|seeking|hiring|calling all|recommend\w*)\b[^.!?\n]{0,40}\b(hair|makeup|make-up|make up|hmu|mua|hmua|stylist|artist)s?\b/i.test(post.text);
+  // "THE ULTIMATE WEDDING GIVEAWAY… how to enter: follow all vendors, tag your friends" is vendors
+  // promoting themselves, even though a prize includes "beauty" (Nov 6 audit).
+  const giveawayPromo =
+    /\bgiveaways?\b/i.test(post.text) && /\b(how to enter|to enter|enter to win|winners?|tag (your|a|\d+) friends?|follow (all|us)|like this post)\b/i.test(post.text);
+  // "We're considering making our storefront rentable for a vendor (baker, photographer, MUA)… take our survey"
+  // is renting space to vendors, not hiring one (Nov 6 audit).
+  const rentingSpaceToVendors =
+    /\b(rental space|rentable|storefront space|space (for rent|available)|(room|suite|station) (for rent|available)|take our survey|vendor interest)\b/i.test(post.text) && !asksForArtist;
   const reasons: string[] = [];
   // Checked in code: the model often misses that a date has passed (or resolves "this Saturday" from today).
   if (eventHasPassed(post.text, isoDate, post.postedAt ?? null, now)) reasons.push("The event date has already passed");
@@ -429,6 +445,8 @@ export async function classifyPost(
   else if (/\blooking for (a |an )?licensed barbers?\b/i.test(post.text)) reasons.push("A barbershop hiring, not someone wanting a haircut");
   else if (lookingForShopJob) reasons.push("A barber or stylist looking for a job, not someone wanting a haircut");
   else if (castingCosplayers) reasons.push("Casting cosplayers or performers, not hiring a hair or makeup artist");
+  else if (giveawayPromo && !passedOnHairMakeup) reasons.push("A giveaway promoting vendors, not someone looking for one");
+  else if (rentingSpaceToVendors && !passedOnHairMakeup) reasons.push("Renting space to vendors, not hiring one");
   else if (!facts.hiring_for_hair_or_makeup || !(hairMakeupEvidence || passedOnHairMakeup)) {
     reasons.push("Not asking for hair or makeup (e.g. a casting call, photographer, or other vendor request)");
   }
