@@ -389,7 +389,10 @@ export async function classifyPost(
   // "Looking to trade photography for hair coloring" / "I'd love to trade getting my hair done for a photoshoot"
   // wants hair done, paid in trade: a collab request, a lead (Nov 6 audit). Not "trade my hair services for photos".
   const tradingForHairMakeup =
-    /\btrad(e|ing)\b[^.!?\n]{0,60}\bfor\s+(my\s+)?(hair|makeup|make-up|make up)\b|\btrad(e|ing)\s+(for\s+)?(getting|get)\s+my\s+(hair|makeup)\b/i.test(post.text);
+    /\btrad(e|ing)\b[^.!?\n]{0,60}\bfor\s+(my\s+)?(hair|makeup|make-up|make up)\b|\btrad(e|ing)\s+(for\s+)?(getting|get)\s+my\s+(hair|makeup)\b/i.test(post.text) ||
+    // "I'm a spray tan artist and I am wanting to get hair extensions… open to a trade" (Nov 10 audit).
+    (/\btrad(e|ing)\b/i.test(post.text) &&
+      /\b(want|wanting|looking|hoping|need|needing)\s+(to\s+)?(get|have)\s+(my\s+)?(hair\s+(extensions?|done|colou?red|cut|dyed)|extensions|makeup done|make-?up done)\b/i.test(post.text));
   const passedOnHairMakeup =
     (passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`)) ||
     askingWhoIsAvailable || askingForPainter || tradingForHairMakeup;

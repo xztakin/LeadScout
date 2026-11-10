@@ -88,6 +88,8 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["painter wanted, face painters", true, "Looking for a painter 7:30am-2:30", 50, "Utah and Idaho Face Painters, Makeup Artists, Balloon Twisters, Special FX!"],
   ["trade photos for hair color", true, "Hi! I’m looking to trade photography for hair coloring! I’m wanting to take my hair darker for the winter! I could do family photos, a couples photoshoot, or a business brand session. Lmk if you’re interested in trading!", 50, "Utah Hair & Makeup Artists"],
   ["trade getting hair done", true, "Looking to get my hair dyed darker for the winter!! I’m based in Utah county. I’d love to trade getting my hair done for a photoshoot. I could do family photos, you and your partner, branding, or something else!! Anyone interested?", 50, "Looking for Hair! (Utah)"],
+  // Nov 10 audit: wanting hair extensions in exchange for the author's own service.
+  ["spray tan trade for extensions", true, "Hi! My name is Khloe and I am a SLC spray tan artist and I am wanting to get hair extensions. I was wondering if anyone would be open to a trade. We can talk about details. Let me know! Thanks!", 50, "Utah Women Trade/Barter Beauty Services/Products"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;
