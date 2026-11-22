@@ -88,6 +88,10 @@ async function complete(
   // randomly by default, which made borderline posts flip between runs. (OpenAI's reasoning models
   // reject these parameters, so only for Ollama / OpenAI-compatible servers.)
   const sampling = deterministic && cfg.provider !== "openai" ? { temperature: 0, seed: 42 } : {};
+  // Qwen3 "thinks" at length before answering by default, which made each post take minutes.
+  // reasoning_effort "none" turns that off on Ollama (its /no_think prompt switch is ignored through
+  // the OpenAI-compatible API); LLM_THINKING=on keeps it.
+  const noThink = cfg.provider !== "openai" && /qwen3/i.test(cfg.model) && process.env.LLM_THINKING !== "on";
   try {
     const completion = await client(cfg).chat.completions.create({
       model: cfg.model,
@@ -97,6 +101,7 @@ async function complete(
       ],
       ...(responseFormat ? { response_format: responseFormat } : {}),
       ...sampling,
+      ...(noThink ? ({ reasoning_effort: "none" } as unknown as Record<string, never>) : {}),
     });
     return stripThinking(completion.choices[0]?.message?.content ?? "");
   } catch (err) {

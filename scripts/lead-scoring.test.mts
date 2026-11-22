@@ -28,7 +28,7 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["film: feature, no date", true, "Indie feature film shooting in Salt Lake this winter needs a key makeup artist. Paid, union rates. Send your resume!"],
   ["past date: Grantsville 10/10/26", false, "Anyone who can do my hair for my friends wedding this Saturday 10/10/26 in grantsville Utah let me know!"],
   ["reddit: already has MUA, asks about pay", false, "MUA for low key wedding\n\nHi there,\nWe are planning a very low key, registry office wedding. No bridesmaids, just us. I have make up done by a local MUA who I go to for any occasion I need. Now, my question. I dont need a trial, I dont need her on the day, I will go to the salon in the morning like I always do. She quoted me her full bridal rate. Is that fair, or should I just pay her normal event price? What would you pay?"],
-  ["MUA cancelled, needs replacement", true, "Our makeup artist just cancelled on us!! Wedding is Nov 21 in Orem, need someone for me and 3 bridesmaids. Please help!"],
+  ["MUA cancelled, needs replacement", true, "Our makeup artist just cancelled on us!! Wedding is Dec 19 in Orem, need someone for me and 3 bridesmaids. Please help!"],
   ["other vendor: florist (mentions makeup)", false, "Hi!! I'm looking for an affordable wedding florist for my April 2027 wedding in Provo! My makeup and hair are booked, just need flowers now, let me know!"],
   ["other vendor: photographer", false, "ISO wedding photographer for June 2027 in Lehi, budget around $2000. Hair and makeup are already handled!"],
   ["casting: background actors", false, "We will be looking for background actors for Oct 23-24-25 !!! All be some scenes for kids and several scenes for me and women !! Send us a comment that you're interested and also send me a DM with photos ! Thank you"],
@@ -90,6 +90,13 @@ const cases: [string, boolean, string, number?, string?][] = [
   ["trade getting hair done", true, "Looking to get my hair dyed darker for the winter!! I’m based in Utah county. I’d love to trade getting my hair done for a photoshoot. I could do family photos, you and your partner, branding, or something else!! Anyone interested?", 50, "Looking for Hair! (Utah)"],
   // Nov 10 audit: wanting hair extensions in exchange for the author's own service.
   ["spray tan trade for extensions", true, "Hi! My name is Khloe and I am a SLC spray tan artist and I am wanting to get hair extensions. I was wondering if anyone would be open to a trade. We can talk about details. Let me know! Thanks!", 50, "Utah Women Trade/Barter Beauty Services/Products"],
+  // Nov 21 audit: a nail tech trading nails for highlights; a plain "find a hair salon" request.
+  ["trade nails for highlights", true, "Hi everyone! I’m a nail tech in Salt Lake looking to trade nails for: Christmas photos in December Maternity photos in February Highlights or balayage in late December/early January. Message me if you’re interested so we can work out a fair trade", 50, "Utah Photographer's Group"],
+  // Owner rulings, Nov 22: body art on people for a shoot counts as makeup; a stylist swapping services with another stylist doesn't.
+  ["black light body art collab", true, "Hey all! I'm actually looking for an artist who can draw on/decorate some ladies for a black light photoshoot I'm putting together. It would be an artist collaboration situation, rather than payment. But if you know anyone who may be interested, please let me know!", 30, "Modeling Utah"],
+  ["stylist wash-and-style trade", false, "Utah County hair wash and style trade Hi Hair Girlies! I’m located in Utah County and looking for another hair girl who would like to trade a wash x style weekly! I’m at salon 1978 in Lindon! (Also I do have curly hair so it does need to be blown out straight first so it’s not frizzy! ) Lmk if you’d like to Trade!", undefined, "Looking for Hair! (Utah)"],
+  ["new in Orem, find a salon", true, "Hello, I just moved to Orem and would like to find a hair salon in the area!", 50, "Looking for Hair! (Utah)"],
+  ["wolf cut Saturday", true, "Hey ya’ll. I’m looking to get my hair cut this Saturday morning. I have long hair. About 22 inches and I want to cut about twelve inches and get a wolf cut with bangs. Anyone available? I live in salt lake, but am willing to travel around the valley.", 50, "Looking for Hair! (Utah)"],
   ["Phoenix quince", false, "Anyone know a good makeup artist in Phoenix for my sister's quinceañera next month?"],
 ];
 let fails = 0;

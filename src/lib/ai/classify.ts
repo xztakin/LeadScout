@@ -150,7 +150,7 @@ const HAIR_MAKEUP_TERMS = [
   "hmu", "hmua", "mua", "makeup", "make up", "makeup artist", "hair", "hair stylist", "hairstylist", "hairdresser",
   "updo", "blowout", "braids", "curls", "lashes", "glam",
   // everyday hair services count too
-  "haircut", "hair cut", "bang trim", "hair color", "highlights", "balayage", "hair stylists", "colorist", "hair colorist", "hair dye", "wash and style", "wash & style", "style my hair", "wig", "wigs", "taper fade", "fade", "barber", "braider",
+  "haircut", "hair cut", "bang trim", "hair color", "highlights", "balayage", "hair stylists", "colorist", "stylist", "stylists", "hair salon", "wolf cut", "perm", "perms", "texture perm", "hair colorist", "hair dye", "wash and style", "wash & style", "style my hair", "wig", "wigs", "taper fade", "fade", "barber", "braider",
   "pixie", "pixie cut", "4c", "natural hair", "curly hair", "cut and style", "cut & style", "glam squad", "beauty team", "sfx", "special effects",
   "prosthetics", "face paint", "face painter", "face painters", "face painting", "do my face", "do her face", "do our faces", "face done", "faces done", "face beat",
   "bridal look", "bridal looks", "=look", "=looks", "maquillaje", "maquillista", "peinado",
@@ -171,6 +171,7 @@ const HAIR_MAKEUP_TERMS = [
 const HAIR_MAKEUP_SERVICES = [
   "makeup artist", "mua", "hmua", "hmu", "hair stylist", "hairstylist", "hairdresser", "colorist",
   "haircut", "hair cut", "bang trim", "hair trim", "updo", "blowout", "barber", "braider", "taper fade", "do my makeup", "do my hair",
+  "hair salon", "wolf cut", "microlocs", "locs",
   // Face painting for kids' parties and events counts (owner ruling, Oct 25).
   "face painter", "face painting", "face paint",
 ];
@@ -182,7 +183,7 @@ const HAIR_MAKEUP_SERVICES = [
  */
 function sentenceAsksForService(text: string, serviceTerms = HAIR_MAKEUP_SERVICES): boolean {
   const ask =
-    /\b(looking for|in search of|iso|anyone know|recommend\w*|recs?|suggestions?|where (can|do|should) (i|we) (get|go|find)|where to (get|go|find)|need (a|an|someone|somebody)|who (does|can do))\b/i;
+    /\b(looking for|in search of|iso|anyone know|recommend\w*|recs?|suggestions?|where (can|do|should) (i|we) (get|go|find)|where to (get|go|find)|need (a|an|someone|somebody)|who (does|can do)|(would like|want|wanting|trying|hoping|looking) to (find|get|book)|anyone (available|have availability|taking clients)|if (anyone|anybody) knows?|lmk|let me know)\b/i;
   const services = phraseMatcher(serviceTerms);
   // Shop equipment isn't the service: "looking for someone that fixes barber chairs" (Oct 25 audit).
   const withoutEquipment = text.replace(/\bbarber(shop)? (chairs?|poles?|stations?|capes?|mats?|equipment|supplies|tools?)\b/gi, "");
@@ -275,6 +276,7 @@ export async function classifyPost(
     responseSchema(settings),
     analysisSchema,
   );
+  if (process.env.CLASSIFY_DEBUG) console.error("[classify] raw:", JSON.stringify(raw));
 
   // Anchor the model's judgment in the quotes it extracted (small models misread who's asking):
   // asking for someone without advertising → seeking; no request at all → no intent to hire.
@@ -283,14 +285,25 @@ export async function classifyPost(
   // "don't need …" (e.g. "I don't need a trial"), which is the opposite of a request.
   const quotedRequest = Boolean(raw.request_quote?.trim());
   const requestWording =
-    /\b(looking for|in search of|iso|anyone know|any recommendations|recommendations? for|recommend (a|an|someone)|hiring)\b/i.test(post.text) ||
+    /\b(looking for|in search of|iso|anyone know|any recommendations|recommendations? for|recommend (a|an|someone)|hiring|(would like|want|wanting|hoping|trying|looking) to (find|get|book))\b/i.test(post.text) ||
     /(?<!\b(?:don'?t|dont|do not|not|no)\s+)\bneeds?\s+(a|an|someone|somebody)\b/i.test(post.text);
   // The yes/no answer alone is too easy to get wrong (it said yes to casting calls and photographer
   // requests). Require evidence: a quote that is really in the post and really mentions hair or makeup.
+  // Qwen3 (Nov 2026) often leaves the quotes empty and even answers "hiring for hair or makeup: no" while
+  // its own service_detail says "Hair and makeup" / "Haircut and maintenance" (Nov 21 audit: Huntsville
+  // vendor list, a Lehi haircut, "find a hair salon in Orem"). service_detail names the service sought
+  // ("wedding photography" for other vendors), so accept it when the post names hair or makeup too.
+  const hairMakeupWords = phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]);
+  const modelSaysHairMakeup =
+    raw.author_role === "seeking_service" && hairMakeupWords.test(post.text) &&
+    // ...or, when it does say yes, its summary ("needs a beauty team for a quinceañera" with service_detail "Quinceañera").
+    (hairMakeupWords.test(raw.service_detail ?? "") || (raw.hiring_for_hair_or_makeup && hairMakeupWords.test(raw.summary ?? "")));
   const requestNamesService =
+    modelSaysHairMakeup ||
     quoteMentionsHairOrMakeup(raw.request_quote, post.text, settings, HAIR_MAKEUP_SERVICES) ||
     (!hasOffer && raw.author_role !== "offering_service" && sentenceAsksForService(post.text));
-  const hairMakeupEvidence = quoteMentionsHairOrMakeup(raw.hair_makeup_quote, post.text, settings) || requestNamesService;
+  const hairMakeupEvidence =
+    quoteMentionsHairOrMakeup(raw.hair_makeup_quote, post.text, settings) || requestNamesService;
   // A verified ask for hair or makeup is a request even without "looking for" wording
   // ("looking to put together a shoot ... hair/makeup artist").
   const hairMakeupAsk = (raw.hiring_for_hair_or_makeup || requestNamesService) && hairMakeupEvidence;
@@ -389,11 +402,18 @@ export async function classifyPost(
   // "Looking to trade photography for hair coloring" / "I'd love to trade getting my hair done for a photoshoot"
   // wants hair done, paid in trade: a collab request, a lead (Nov 6 audit). Not "trade my hair services for photos".
   const tradingForHairMakeup =
-    /\btrad(e|ing)\b[^.!?\n]{0,60}\bfor\s+(my\s+)?(hair|makeup|make-up|make up)\b|\btrad(e|ing)\s+(for\s+)?(getting|get)\s+my\s+(hair|makeup)\b/i.test(post.text) ||
+    /\btrad(e|ing)\b[^.!?\n]{0,60}\bfor\s+(my\s+)?(hair|makeup|make-up|make up|highlights|balayage|a haircut|a hair cut)\b|\btrad(e|ing)\b[^.!?\n]{0,40}\bfor\b[^.!?]{0,150}\b(highlights|balayage|haircut|hair cut|hair colou?r(ing)?)\b|\btrad(e|ing)\s+(for\s+)?(getting|get)\s+my\s+(hair|makeup)\b/i.test(post.text) ||
     // "I'm a spray tan artist and I am wanting to get hair extensions… open to a trade" (Nov 10 audit).
     (/\btrad(e|ing)\b/i.test(post.text) &&
       /\b(want|wanting|looking|hoping|need|needing)\s+(to\s+)?(get|have)\s+(my\s+)?(hair\s+(extensions?|done|colou?red|cut|dyed)|extensions|makeup done|make-?up done)\b/i.test(post.text));
+  // "Looking for an artist who can draw on/decorate some ladies for a black light photoshoot" wants body
+  // art on people, makeup by the owner's ruling (Nov 21 audit), even as a collab.
+  const askingForBodyArtist =
+    !hasOffer &&
+    (/\b(body ?(paint\w*|art(ist)?)|uv (paint|makeup|make-up)|black ?light|glow in the dark|neon)\b/i.test(post.text) || /\bbody ?(paint|art)/i.test(post.channel ?? "")) &&
+    /\b(looking for|need|needing|iso|seeking|want)\b[^.!?\n]{0,40}\b(artists?|painters?)\b[^.!?\n]{0,40}\b(draw on|paint|decorate|body ?paint\w*|body art)\b|\b(looking for|need|needing|iso|seeking)\b[^.!?\n]{0,30}\bbody ?(painters?|artists?|paint\w*)\b/i.test(post.text);
   const passedOnHairMakeup =
+    askingForBodyArtist ||
     (passingOnClients && phraseMatcher([...settings.scan_keywords, ...HAIR_MAKEUP_TERMS]).test(`${post.text} ${post.channel ?? ""}`)) ||
     askingWhoIsAvailable || askingForPainter || tradingForHairMakeup;
   if (passedOnHairMakeup) {
@@ -414,7 +434,7 @@ export async function classifyPost(
     !wantsArtist && !/\b(makeup|make up|hmu|mua|sfx)\b/i.test(post.text);
   if (
     facts.author_role === "seeking_service" && !hasOffer && !stylistJob && !onlyWantsModels &&
-    sentenceAsksForService(post.text, ["haircut", "haircuts", "hair cut", "hair cuts", "barber", "barbershop", "taper fade", "hair trim"])
+    sentenceAsksForService(post.text, ["haircut", "haircuts", "hair cut", "hair cuts", "barber", "barbershop", "taper fade", "hair trim", "hair salon", "wolf cut", "microlocs", "locs"])
   ) {
     facts.hiring_for_hair_or_makeup = true;
     facts.is_legitimate = true;
@@ -456,7 +476,11 @@ export async function classifyPost(
   else if (hairMakeupProvided && !asksForArtist && !passedOnHairMakeup) {
     reasons.push("Hair and makeup are already provided; not looking for an artist");
   }
-  else if (facts.already_has_provider && !quotedRequest) reasons.push("Already has a provider; not looking for another");
+  // "Our makeup artist just cancelled" is why they need another (qwen3 marks it as already having one).
+  else if (
+    facts.already_has_provider && !quotedRequest && !passedOnHairMakeup &&
+    !/\b(cancel+ed|cancel+ing|fell through|bailed|backed out|no[- ]show|unresponsive|stopped (responding|answering)|ghosted|(fallen|fell|got|is|was) (ill|sick)|can'?t make it|double[- ]booked)\b/i.test(post.text)
+  ) reasons.push("Already has a provider; not looking for another");
   else if (facts.intent === "none") reasons.push("No request to hire anyone");
   else if (!facts.is_legitimate) reasons.push("Not a fit for this business");
   if (locationTier === "outside" && !inTravelArea && !facts.open_to_travel) reasons.push("Outside the service area");

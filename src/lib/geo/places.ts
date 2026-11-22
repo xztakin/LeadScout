@@ -51,7 +51,10 @@ const PLACES: Record<string, [number, number]> = {
   "north logan": [41.77, -111.8], providence: [41.71, -111.82], "garden city": [41.95, -111.39], "bear lake": [41.95, -111.33],
   // Tooele / Summit / Wasatch
   erda: [40.6, -112.3], "stansbury park": [40.64, -112.3], "lake point": [40.68, -112.27], wendover: [40.74, -114.04],
-  "deer valley": [40.63, -111.48], "kimball junction": [40.72, -111.54], sundance: [40.39, -111.58], snowbird: [40.58, -111.66],
+  "big cottonwood canyon": [40.63, -111.7], "little cottonwood canyon": [40.57, -111.72], "millcreek canyon": [40.69, -111.75],
+  "provo canyon": [40.33, -111.6], "american fork canyon": [40.44, -111.7], "emigration canyon": [40.77, -111.75], brighton: [40.6, -111.58],
+  "tibble fork": [40.48, -111.64], "solitude": [40.62, -111.59], "alta": [40.59, -111.64],
+    "deer valley": [40.63, -111.48], "kimball junction": [40.72, -111.54], sundance: [40.39, -111.58], snowbird: [40.58, -111.66],
   "jordanelle": [40.6, -111.42], "francis": [40.61, -111.28], oakley: [40.71, -111.3],
   // Central / Carbon / Emery
   helper: [39.68, -110.85], wellington: [39.54, -110.73], huntington: [39.33, -110.96], "castle dale": [39.21, -111.02],
