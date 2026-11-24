@@ -7,8 +7,8 @@
 //        npm run service:uninstall             (stop and remove both; the database and settings stay)
 //        npm run service:status
 //
-// Two launchd agents in ~/Library/LaunchAgents: com.leadscout.server (scripts/run.mjs start, which
-// also runs Ollama) and com.leadscout.tray (the menu bar icon, ~/Applications/LeadScout.app).
+// Two launchd agents in ~/Library/LaunchAgents: com.leadscout.server (scripts/run.mjs start; Ollama is
+// a separate shared service, see ~/LLMGateway) and com.leadscout.tray (the menu bar icon, ~/Applications/LeadScout.app).
 // The app's output goes to data/logs/leadscout.log (rotated at 10 MB). Re-run the install after
 // moving the project or changing Node versions (the agent remembers this Node's path).
 import { execFileSync, spawnSync } from "node:child_process";
@@ -102,7 +102,7 @@ function install() {
   }
   unload(SERVER);
   unload(TRAY);
-  // The old instance takes a few seconds to shut down (it stops Next.js, then Ollama): wait for it
+  // The old instance takes a few seconds to shut down: wait for it
   // to let go of the port before deciding something else is using it.
   for (let i = 0; wasLoaded && portInUse(port) && i < 30; i++) spawnSync("sleep", ["1"]);
   if (portInUse(port)) fail(`Something is already using port ${port} (an \`npm start\` / \`npm run dev\` in a terminal?). Stop it, then run this again.`);
@@ -132,7 +132,7 @@ function install() {
 
   mkdirSync(AGENTS, { recursive: true });
   mkdirSync(LOG_DIR, { recursive: true });
-  // launchd starts agents with a bare PATH; include this Node and Homebrew (for ollama).
+  // launchd starts agents with a bare PATH; include this Node and Homebrew.
   const PATH = [path.dirname(process.execPath), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
   writeFileSync(SERVER_PLIST, plist({
     Label: SERVER,

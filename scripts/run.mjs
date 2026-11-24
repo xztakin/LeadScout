@@ -1,21 +1,17 @@
-// Starts Ollama (when the app uses it) together with Next.js, and stops both when either exits
-// or the app is closed (Ctrl+C, closed terminal, kill), leaving no orphan processes.
+// Starts Next.js and stops it when the app is closed (Ctrl+C, closed terminal, kill), leaving no
+// orphan processes.
 //
 // Usage: node scripts/run.mjs <dev|start> [--scan] [next args...]   (via `npm run dev` / `npm start`)
 // --scan starts the scanning bot with the server (otherwise it waits for the dashboard's Start button).
 //
-// - Only manages Ollama it starts itself. If one is already running (e.g. `brew services`),
-//   it's reused and left alone on exit.
-// - Each child runs in its own process group, so shutdown also reaches their subprocesses
-//   (Next.js workers, Ollama model runners).
+// - Ollama isn't started here: it's a shared service for several apps, run by LLMGateway
+//   (~/LLMGateway, scripts/service.sh install). This only checks that it answers and says so if not.
+// - Next.js runs in its own process group, so shutdown also reaches its workers.
 // - Also stops if the process that started it (npm) exits without passing a signal on.
-// - If Ollama stops unexpectedly it's restarted (up to 5 times in 10 minutes) instead of
-//   shutting the app down.
 // - A small watchdog process cleans up even if this launcher is killed with SIGKILL; it tracks
-//   the current children through data/.leadscout-processes-<pid>, so restarted ones are covered too.
-// - Set OLLAMA_MANAGED=false to skip all of this and just run Next.js.
+//   the children through data/.leadscout-processes-<pid>.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +71,7 @@ function writeLog(text) {
 if (process.argv[2] === "__watchdog") {
   const launcherPid = Number(process.argv[3]);
   const processFile = process.argv[4];
-  // The launcher rewrites this file whenever its children change (e.g. Ollama restarted).
+  // The launcher rewrites this file whenever its children change.
   const currentGroups = () => {
     try {
       return JSON.parse(readFileSync(processFile, "utf8")).map(Number);
@@ -98,7 +94,7 @@ if (process.argv[2] === "__watchdog") {
       return;
     }
     // Launcher died without cleaning up: stop everything it started. Re-read the list first, in
-    // case it changed (e.g. Ollama restarted) since the last tick; a killed launcher leaves the file.
+    // case it changed since the last tick; a killed launcher leaves the file.
     groups = [...new Set([...groups, ...currentGroups()])];
     for (const pgid of groups) signalGroup(pgid, "SIGTERM");
     setTimeout(() => {
@@ -152,15 +148,11 @@ function log(message) {
 
 function ollamaSettings() {
   const provider = process.env.LLM_PROVIDER?.trim().toLowerCase() || (process.env.OPENAI_API_KEY ? "openai" : "ollama");
-  if (provider !== "ollama" || process.env.OLLAMA_MANAGED === "false") return null;
+  if (provider !== "ollama") return null;
   const baseUrl = new URL(process.env.LLM_BASE_URL || "http://localhost:11434/v1");
   const local = ["localhost", "127.0.0.1", "::1", "[::1]"].includes(baseUrl.hostname);
-  if (!local) return null; // a remote Ollama isn't ours to start
-  return {
-    origin: baseUrl.origin,
-    host: `${baseUrl.hostname === "localhost" ? "127.0.0.1" : baseUrl.hostname}:${baseUrl.port || 11434}`,
-    model: process.env.LLM_MODEL || "gemma3:12b",
-  };
+  if (!local) return null; // a remote server: nothing to check here
+  return { origin: baseUrl.origin, model: process.env.LLM_MODEL || "gemma3:12b" };
 }
 
 async function ollamaUp(origin) {
@@ -199,7 +191,6 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     if (alert) await opsAlert(alert);
-    // Reverse start order: the app first so it isn't mid-request to Ollama, then Ollama.
     const running = children.filter((c) => groupAlive(c.pgid)).reverse();
     if (running.length) log(`stopping ${running.map((c) => c.name).join(" and ")}...`);
     for (const child of running) {
@@ -267,71 +258,24 @@ async function main() {
     return child;
   };
 
-  // --- Ollama -------------------------------------------------------------------------------
+  // --- Ollama (shared, run by LLMGateway) -------------------------------------------------------
+  // Checked in the background so the app doesn't wait on it. At login (or while LLMGateway restarts
+  // it) Ollama may come up a few seconds after us, so give it 30s before warning.
   const ollama = ollamaSettings();
   if (ollama) {
-    if (await ollamaUp(ollama.origin)) {
-      log(`using the Ollama already running at ${ollama.origin} (not managed; it keeps running after the app stops)`);
-    } else if (spawnSync("ollama", ["--version"], { stdio: "ignore" }).error) {
-      log("Ollama isn't installed (brew install ollama). Starting the app anyway; AI calls will fail until it's available.");
-    } else {
-      const logDir = path.join(process.cwd(), "data");
-      mkdirSync(logDir, { recursive: true });
-      rotateIfLarge(path.join(logDir, "ollama.log"), 50 * 1024 * 1024);
-      const logFile = openSync(path.join(logDir, "ollama.log"), "a");
-      log(`starting Ollama on ${ollama.host} (log: data/ollama.log)`);
-      // If Ollama stops while the app runs (crash, or something else stopped it), start it again
-      // instead of taking the app down. Give up after 5 restarts in 10 minutes.
-      const restarts = [];
-      const startOllama = () =>
-        startChild(
-          "Ollama",
-          "ollama",
-          ["serve"],
-          { stdio: ["ignore", logFile, logFile], env: { ...process.env, OLLAMA_HOST: ollama.host } },
-          (reason) => {
-            const now = Date.now();
-            restarts.push(now);
-            while (restarts.length && restarts[0] < now - 10 * 60 * 1000) restarts.shift();
-            if (restarts.length > 5) {
-              log(`Ollama keeps stopping (${reason}); shutting down. See data/ollama.log`);
-              shutdown(1, `🔴 **The AI model (Ollama) keeps crashing** (${reason}); LeadScout is shutting down. See data/ollama.log.`);
-              return;
-            }
-            log(`Ollama stopped unexpectedly (${reason}); restarting it`);
-            void opsAlert(`⚠️ **The AI model (Ollama) stopped unexpectedly** (${reason}); restarting it.`);
-            setTimeout(() => {
-              if (!shuttingDown) startOllama();
-            }, 2000);
-          },
-        );
-      startOllama();
-
-      const deadline = Date.now() + 30_000;
-      while (!(await ollamaUp(ollama.origin))) {
-        if (shuttingDown) return;
-        if (Date.now() > deadline) {
-          log("Ollama didn't come up within 30s; see data/ollama.log");
-          return shutdown(1, "🔴 **LeadScout couldn't start:** the AI model (Ollama) didn't come up within 30 seconds. See data/ollama.log.");
-        }
-        await new Promise((r) => setTimeout(r, 300));
+    void (async () => {
+      for (let i = 0; i < 30 && !shuttingDown && !(await ollamaUp(ollama.origin)); i++) await new Promise((r) => setTimeout(r, 1000));
+      if (shuttingDown) return;
+      if (!(await ollamaUp(ollama.origin))) {
+        log(`Ollama isn't answering at ${ollama.origin}; AI calls fail until it's up. It runs as a shared service: start it from the LLMGateway menu bar icon, or run ~/LLMGateway/scripts/service.sh install`);
+        if (SERVICE) void opsAlert(`⚠️ **The AI model (Ollama) isn't running** at ${ollama.origin}; LeadScout can't classify posts until it is. Start it from the LLMGateway menu bar icon.`);
+        return;
       }
-    }
-
-    // Make sure the model is downloaded (first run only).
-    if (!shuttingDown && (await ollamaUp(ollama.origin))) {
       const tags = await fetch(`${ollama.origin}/api/tags`).then((r) => r.json()).catch(() => ({ models: [] }));
       const names = (tags.models ?? []).flatMap((m) => [m.name, m.model]);
       const wanted = ollama.model.includes(":") ? ollama.model : `${ollama.model}:latest`;
-      if (!names.includes(wanted)) {
-        log(`downloading model ${ollama.model} (one time, several GB)...`);
-        const pull = spawnSync("ollama", ["pull", ollama.model], {
-          stdio: "inherit",
-          env: { ...process.env, OLLAMA_HOST: ollama.host },
-        });
-        if (pull.status !== 0) log(`model download failed; run: ollama pull ${ollama.model}`);
-      }
-    }
+      if (!names.includes(wanted)) log(`Ollama doesn't have the model ${ollama.model}; run: ollama pull ${ollama.model}`);
+    })();
   }
 
   if (shuttingDown) return;

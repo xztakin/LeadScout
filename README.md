@@ -38,9 +38,11 @@ Nothing to set up. LeadScout uses a local SQLite file, `data/leadscout.db` (chan
 
 ```bash
 brew install ollama        # or download from ollama.com
+~/LLMGateway/scripts/service.sh install   # runs Ollama in the background for every app, with a menu bar icon
+ollama pull gemma3:12b     # the model in LLM_MODEL, one time (~8 GB)
 ```
 
-That's it: with no `OPENAI_API_KEY` set, `npm run dev` / `npm start` start Ollama for you, download the model on first run (~8 GB), and stop Ollama again when the app closes (Ctrl+C, closing the terminal, or a crash), leaving no background processes. If Ollama itself stops while the app is running, it's restarted automatically (up to 5 times in 10 minutes) instead of taking the app down. Ollama's output goes to `data/ollama.log`. If an Ollama is already running (e.g. `brew services start ollama`), LeadScout uses it and leaves it running. Set `OLLAMA_MANAGED=false` to never start one. Analyzing a post takes about 10–20 seconds on an Apple Silicon Mac. To try a different model, set `LLM_MODEL` (e.g. `gemma3:27b` writes noticeably better replies if you have 32 GB+ of RAM). Any server with an OpenAI-compatible API works too, such as LM Studio: set `LLM_PROVIDER=openai-compatible` and `LLM_BASE_URL`.
+LeadScout doesn't start or stop Ollama itself: it's shared with other apps, so it runs on its own (LLMGateway, or `ollama serve` in a terminal). With no `OPENAI_API_KEY` set, the app uses it at `http://localhost:11434`. If it isn't answering when the app starts, the log (and, for the background service, the Discord alerts channel) says so. Analyzing a post takes about 10–20 seconds on an Apple Silicon Mac. To try a different model, set `LLM_MODEL` (e.g. `gemma3:27b` writes noticeably better replies if you have 32 GB+ of RAM). Any server with an OpenAI-compatible API works too, such as LM Studio: set `LLM_PROVIDER=openai-compatible` and `LLM_BASE_URL`.
 
 **OpenAI:** set `OPENAI_API_KEY` (and optionally `LLM_MODEL`, default `gpt-5.4-mini`). Replies are more polished than with small local models.
 
@@ -309,7 +311,7 @@ src/
     api/notifications/test
     page.tsx, analytics/, settings/
   components/           Client UI
-scripts/run.mjs         Launcher for dev/start: runs Ollama + Next.js together, no orphans on exit
+scripts/run.mjs         Launcher for dev/start: runs Next.js, checks the shared Ollama, no orphans on exit
 scripts/check-llm.mts   Sample posts through the configured model
 scripts/facebook-login.mts  One-time Facebook login for the opt-in browser source
 ```
@@ -361,9 +363,9 @@ The database is a local file that only the server process reads. The app has no 
 
 | Command | |
 | --- | --- |
-| `npm run dev` | Dev server, plus Ollama (stopped together) |
-| `npm run build` / `npm start` | Production build / serve, plus Ollama (stopped together); add `-- --scan` to start the scanning bot too |
-| `npm run check:llm` | Run sample posts through the configured AI model (needs Ollama running: start the app, or `ollama serve`) |
+| `npm run dev` | Dev server |
+| `npm run build` / `npm start` | Production build / serve; add `-- --scan` to start the scanning bot too |
+| `npm run check:llm` | Run sample posts through the configured AI model (needs Ollama running: LLMGateway's service, or `ollama serve`) |
 | `npm run facebook:login` | Log in to Facebook for the opt-in browser source |
 | `npm run facebook:groups` | List the groups the Facebook account has joined, with URLs (`-- --save` adds them to Settings) |
 | `npm run facebook:tier` | List groups with their scan tier; `-- <url> hot\|warm\|cold\|auto` pins or unpins one |
